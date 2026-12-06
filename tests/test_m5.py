@@ -114,6 +114,12 @@ def test_mcp_server_tools(tmp_path):
         assert "ruby_ore" in str(result)
         await server.call_tool("save_recipe", {"name": "ore_smelt", "recipe_type": "smelting",
                                                "ingredients": ["ruby_ore"], "result": "minecraft:diamond"})
+        await server.call_tool("save_element", {"element": {
+            "type": "event", "name": "greet", "trigger": "player_joined",
+            "nodes": [{"id": "s", "kind": "trigger"}, {"id": "m", "kind": "message", "params": {"text": "Hi"}}],
+            "links": [["s", "next", "m"]]}})
+        with pytest.raises(Exception, match="already a block"):
+            await server.call_tool("save_element", {"element": {"type": "ore", "name": "ruby_ore", "block": "x"}})
         with pytest.raises(Exception, match="exactly one ingredient"):
             await server.call_tool("save_recipe", {"name": "bad", "recipe_type": "smelting", "result": "x"})
         with pytest.raises(Exception, match="inside the project"):
@@ -122,6 +128,7 @@ def test_mcp_server_tools(tmp_path):
     asyncio.run(run())
     assert (root / "elements/ruby_ore.json").exists()
     assert (root / "src/main/resources/data/demo/recipe/ore_smelt.json").exists()
+    assert 'tellraw @s \\"Hi\\"' in (root / "src/main/java/com/example/demo/ModEvents.java").read_text()
 
 
 def test_m5_dialogs_open(tmp_path, monkeypatch):

@@ -190,7 +190,8 @@ catalog entries in `versions.json`, and if needed pickers in `version_resolver.p
   (game 432, class 6). `resolve_with_dependencies` follows required dependencies;
   `download` checks the file hash.
 - `mcp_server.create_server(root)` exposes tools: `project_info`, `list_elements`,
-  `save_item`, `save_block`, `save_recipe`, `import_model`, `delete_element`,
+  `save_item`, `save_block`, `save_recipe`, `save_element` (any element as JSON, for the
+  designers), `import_model`, `delete_element`,
   `regenerate_files`, `list_files`, `read_file`, `write_file` (only `src/`, `elements/`
   and Gradle files), `build`, `read_log`, `explain_crash`, `server_command`.
   **Connect AI** shows the Claude Desktop config and the `claude mcp add` command.

@@ -20,8 +20,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from modstudio.core import bbmodel, crash, jdk, launcher
 from modstudio.core.elements import (
     CREATIVE_TABS, RARITIES, RECIPE_TYPES, SOUNDS, TOOL_LEVELS, TOOLS, BlockElement, ElementError, ItemElement,
-    RecipeElement,
+    RecipeElement, from_json,
 )
+from modstudio.core.designers import NODE_SPECS, TRIGGERS
 from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
 from modstudio.core.versions import LOADER_LABELS, get_loader_versions
@@ -55,7 +56,10 @@ def create_server(project_root: Path) -> MCPServer:
     )
 
     def regenerate() -> str:
-        report = workspace.regenerate(settings)
+        try:
+            report = workspace.regenerate(settings)
+        except ElementError as exc:
+            raise ToolError(f"Saved, but the files could not be generated: {exc}") from exc
         return f"Regenerated: {len(report.written)} written, {len(report.unchanged)} unchanged, {len(report.removed)} removed."
 
     def _existing(name: str):
@@ -143,6 +147,29 @@ def create_server(project_root: Path) -> MCPServer:
         element.model_source = str(Path(model_path).resolve())
         _save(element)
         return f"Imported the model for {name}. {regenerate()}"
+
+    @server.tool(description=(
+        "Create or update any element from its JSON (the same format as elements/<name>.json), then regenerate. "
+        "Use it for the designers: type 'event' (trigger: " + ", ".join(TRIGGERS) + "; nodes "
+        "[{id, kind, params}] with one kind 'trigger' node; links [[from_id, 'next'|'yes'|'no', to_id]]; node "
+        "kinds and params: " + "; ".join(f"{k}({', '.join(p[0] for p in spec[2])})" for k, spec in NODE_SPECS.items())
+        + "), 'screen' (title, width, height, widgets [{type: label|button|box, x, y, w, h, text, color, action: "
+        "close|command|screen, value}]), 'packet' (direction to_server|to_client, fields [{name, type: "
+        "int|float|bool|string|blockpos}]), 'mixin' (target_class, method, returns, at HEAD|RETURN|TAIL, "
+        "cancellable, side, log_message), 'ore' (block, deepslate_block, vein_size, veins_per_chunk, min_y, max_y, "
+        "dimension), as well as item, block and recipe. Read elements/ files for examples."))
+    def save_element(element: dict) -> str:
+        if element.get("type") == "sound":
+            raise ToolError("Sounds need an audio file: add them in the studio.")
+        try:
+            parsed = from_json({"display_name": "", **element})
+        except (ElementError, TypeError, ValueError) as exc:
+            raise ToolError(f"Not a valid element: {exc}") from exc
+        old = _existing(parsed.name)
+        if old is not None and old.type != parsed.type:
+            raise ToolError(f"{parsed.name!r} is already a {old.type}; pick another name.")
+        _save(parsed)
+        return f"Saved {parsed.type} {parsed.name}. {regenerate()}"
 
     @server.tool()
     def delete_element(name: str) -> str:
