@@ -1,6 +1,8 @@
 """Install a Gradle wrapper into a new workspace.
 
-The wrapper jar is fetched once per Gradle version from services.gradle.org and cached.
+The wrapper jar is bundled with the studio (modstudio/data/gradle-wrapper.jar, from the
+Gradle 9.4.0 source tree). One wrapper jar works for every Gradle version: it reads
+distributionUrl from gradle-wrapper.properties and downloads that Gradle on first use.
 The gradlew / gradlew.bat launch scripts are small studio-written scripts that run the
 jar with the JDK chosen by the studio (JAVA_HOME), so no system Gradle is needed.
 """
@@ -13,9 +15,11 @@ from pathlib import Path
 
 import httpx
 
-from modstudio.core.paths import cache_dir
+from modstudio.core.paths import DATA_DIR, cache_dir
 
-WRAPPER_JAR_URL = "https://services.gradle.org/distributions/gradle-{version}-wrapper.jar"
+# Fallback if the bundled jar is missing: the jar checked into Gradle's own repo at a release tag.
+WRAPPER_JAR_URL = "https://raw.githubusercontent.com/gradle/gradle/v{version}/gradle/wrapper/gradle-wrapper.jar"
+BUNDLED_WRAPPER_JAR = DATA_DIR / "gradle-wrapper.jar"
 DISTRIBUTION_URL = "https://services.gradle.org/distributions/gradle-{version}-bin.zip"
 
 GRADLEW_SH = """#!/bin/sh
@@ -43,6 +47,8 @@ exit /b %ERRORLEVEL%
 
 
 def cached_wrapper_jar(version: str) -> Path:
+    if BUNDLED_WRAPPER_JAR.exists():
+        return BUNDLED_WRAPPER_JAR
     target = cache_dir() / "gradle-wrapper" / f"gradle-{version}-wrapper.jar"
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)

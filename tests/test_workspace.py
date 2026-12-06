@@ -96,3 +96,18 @@ def test_refuses_non_empty_folder(tmp_path):
     (root / "file.txt").write_text("x")
     with pytest.raises(FileExistsError):
         Workspace.create(root, make_project(), Settings(), install_wrapper=False)
+
+
+def test_bundled_wrapper_jar_used_offline(tmp_path, monkeypatch):
+    import httpx
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("wrapper install must not hit the network")
+
+    monkeypatch.setattr(httpx, "Client", no_network)
+    root = tmp_path / "offline_mod"
+    Workspace.create(root, make_project(mod_id="offline_mod"), Settings())
+    jar = root / "gradle/wrapper/gradle-wrapper.jar"
+    import zipfile
+
+    assert "org/gradle/wrapper/GradleWrapperMain.class" in zipfile.ZipFile(jar).namelist()

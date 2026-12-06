@@ -25,7 +25,7 @@ modstudio = "modstudio.__main__:main"
 include = ["modstudio*"]
 
 [tool.setuptools.package-data]
-modstudio = ["data/*.json", "templates/**/*"]
+modstudio = ["data/*.json", "data/*.jar", "templates/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
