@@ -96,8 +96,13 @@ def minecraft_versions() -> list[str]:
 
 
 def loaders_for(mc_version: str) -> list[str]:
+    """Loaders with catalog values and a template pack for this Minecraft version."""
+    from modstudio.core.generator import available_packs  # local import: generator imports nothing from here
+
     available = load_catalog()["versions"].get(mc_version, {}).get("loaders", {})
-    return [loader for loader in LOADERS if loader in available]
+    era = "modern" if is_unobfuscated(mc_version) else "legacy"
+    packs = set(available_packs())
+    return [loader for loader in LOADERS if loader in available and f"{loader}-{era}" in packs]
 
 
 def get_loader_versions(mc_version: str, loader: str) -> LoaderVersions:

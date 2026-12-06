@@ -18,7 +18,7 @@ from pathlib import Path
 SCHEMA = 1
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 # Names the generated code already uses for its own fields.
-RESERVED_NAMES = {"tab_key"}
+RESERVED_NAMES = {"tab_key", "mod_tab", "blocks", "items", "tabs"}
 
 # Vanilla creative tabs, plus "mod" for the mod's own tab.
 CREATIVE_TABS = {

@@ -24,11 +24,24 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 
-  # Generates a sample mod with items and blocks, builds it with Gradle, starts the
-  # Minecraft test server and checks over RCON that the content is registered.
-  fabric-mod:
+  # Generates a sample mod with items and blocks for every template pack, builds it,
+  # starts the Minecraft test server and checks over RCON that the content is
+  # registered. Client 1 also starts (virtual display) and must join the server.
+  mod-pack:
+    name: pack (${{ matrix.loader }} ${{ matrix.mc }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mc: "26.1.2", loader: fabric, java: "25" }
+          - { mc: "26.1.2", loader: neoforge, java: "25" }
+          - { mc: "26.1.2", loader: forge, java: "25" }
+          - { mc: "26.1.2", loader: quilt, java: "25" }
+          - { mc: "26.1.1", loader: fabric, java: "25" }
+          - { mc: "1.21.1", loader: fabric, java: "21" }
+          - { mc: "1.21.1", loader: neoforge, java: "21" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,7 +50,11 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: ${{ matrix.java }}
+      - name: Virtual display for the client
+        run: sudo apt-get update && sudo apt-get install -y xvfb mesa-utils libgl1-mesa-dri
       - run: pip install -r requirements.txt
-      - name: Build and run the sample mod
-        run: python tools/smoke_mod.py "$RUNNER_TEMP/smoke"
+      - name: Build, run the server and join with Client 1
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python tools/smoke_mod.py "$RUNNER_TEMP/smoke" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --client

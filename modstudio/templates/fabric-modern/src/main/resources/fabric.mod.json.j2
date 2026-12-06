@@ -11,7 +11,7 @@
     "main": ["{{ package }}.{{ main_class }}"]
   },
   "depends": {
-    "fabricloader": ">={{ lv.loader }}",
+    "fabricloader": {{ (">=" ~ lv.loader if lv.loader is defined else "*") | tojson }},
     "minecraft": "~{{ mc_version }}",
     "java": ">={{ java_version }}",
     "fabric-api": "*"
