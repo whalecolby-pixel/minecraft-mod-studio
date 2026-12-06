@@ -190,7 +190,8 @@ class Workspace:
                 models[element.name] = json.dumps(
                     bbmodel.resolve_textures(model, self.project.mod_id, folder), indent=2)
         report = render_pack(pack, context, self.root)
-        owned: list[Path] = []
+        # Pack files are owned too, so switching loader or version removes files the old pack wrote.
+        owned: list[Path] = list(report.produced)
         for element in elements:
             element_report = render_element(pack, element.type, {**context, "el": element}, self.root)
             report.extend(element_report)

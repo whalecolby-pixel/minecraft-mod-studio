@@ -147,3 +147,130 @@ def test_missing_screen_blocks_regenerate(tmp_path):
     ws.element_store.delete("guide")
     with pytest.raises(ElementError, match="no screen named 'guide'"):
         ws.regenerate(Settings())
+
+
+def test_m7_editors(tmp_path, monkeypatch):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtWidgets import QApplication
+
+    from modstudio.ui.designer_dialogs import MixinDialog, OreDialog, PacketDialog
+    from modstudio.ui.event_editor import EventEditor
+    from modstudio.ui.main_window import MainWindow
+    from modstudio.ui.screen_designer import ScreenDesigner
+
+    app = QApplication.instance() or QApplication([])
+    ws = make(tmp_path, "26.1.2", "fabric")
+    store = ws.element_store
+
+    editor = EventEditor(store, ["guide"], ["ruby", "ruby_ore"])
+    editor.name.setText("jump_pad")
+    editor.trigger.setCurrentIndex(editor.trigger.findData("block_used"))
+    editor.target.setText("ruby_ore")
+    editor.add_node("sneaking")
+    editor.add_node("effect")
+    editor.add_node("open_screen")
+    start = editor.node_items["start"]
+    check, effect, screen = (editor.node_items[n["id"]] for n in editor.nodes[1:])
+    editor.connect(start, "next", check)
+    editor.connect(check, "no", effect)
+    editor.connect(effect, "next", screen)
+    editor.scene.clearSelection()
+    effect.setSelected(True)
+    assert editor.props.rowCount() == 3
+    editor.connect(check, "no", screen)  # replaces the first "no" link
+    assert sum(1 for l in editor.links if l.source is check) == 1
+    editor.connect(check, "no", effect)
+    effect.setPos(QPointF(300, 200))
+    assert effect.node["x"] == 300
+    editor._save()
+    saved = store.load("jump_pad")
+    assert saved.target == "ruby_ore" and ["n2", "next", "n3"] in saved.links
+    reopened = EventEditor(store, ["guide"], [], saved)
+    assert len(reopened.links) == 3
+    editor.scene.clearSelection()
+    screen.setSelected(True)
+    editor.delete_selected()
+    assert len(editor.nodes) == 3
+
+    designer = ScreenDesigner(store, ["guide"], store.load("guide"))
+    designer.add_widget("button")
+    designer.text.setText("Shop")
+    designer._props_edited()
+    designer.action.setCurrentIndex(designer.action.findData("command"))
+    designer.value.setCurrentText("say shop")
+    designer.items[-1].setPos(QPointF(9999, 9999))  # clamped inside the panel
+    w = designer.widgets[-1]
+    assert w["x"] + w["w"] <= 200 and w["value"] == "say shop"
+    designer._save()
+    assert store.load("guide").widgets[-1]["text"] == "Shop"
+
+    packet = PacketDialog(store)
+    packet.name.setText("shop_buy")
+    packet._add_row("count", "int")
+    packet._save()
+    assert [f["name"] for f in store.load("shop_buy").fields] == ["amount", "count"]
+    mixin = MixinDialog(store)
+    mixin.example.setCurrentText("Every server tick")
+    mixin.name.setText("tick_hook")
+    mixin._save()
+    assert store.load("tick_hook").method == "tickServer"
+    ore = OreDialog(store, ["ruby_ore"])
+    ore.name.setText("more_ruby")
+    ore._save()
+    assert store.load("more_ruby").block == "ruby_ore"
+    ws.regenerate(Settings())
+
+    monkeypatch.setattr("modstudio.core.jdk.discover_jdks", lambda: [])
+    window = MainWindow()
+    window.open_workspace(ws.root)
+    assert window.elements_list.count() == len(store.load_all())
+    window.close()
+
+
+def test_release_packager(tmp_path, monkeypatch):
+    from modstudio.core import release
+
+    ws = make(tmp_path, "26.1.2", "fabric")
+    (ws.root / "run/server/eula.txt").write_text("eula=true\n")
+    for element in ("ping", "pong", "server_start"):  # not supported on Forge
+        ws.element_store.delete(element)
+    ws.regenerate(Settings())
+
+    built = []
+
+    def fake_build(copy, settings, log):
+        built.append((copy.project.mc_version, copy.project.loader))
+        libs = copy.root / "build/libs"
+        libs.mkdir(parents=True)
+        (libs / "demo-0.1.0.jar").write_bytes(b"jar")
+        (libs / "demo-0.1.0-sources.jar").write_bytes(b"src")
+        return copy.project.loader != "forge"
+
+    monkeypatch.setattr(release.gradle_wrapper, "install_wrapper", lambda *a, **k: None)
+    monkeypatch.setattr(release, "build", fake_build)
+    monkeypatch.setattr(release, "server_check", lambda copy, settings, log: (True, "ok"))
+    targets = [release.Target("26.1.2", "neoforge"), release.Target("1.21.1", "fabric"),
+               release.Target("26.1.2", "forge")]
+    assert set(targets) <= set(release.available_targets())
+    messages = []
+    results = release.run_release(ws, targets, Settings(), True, messages.append)
+    assert [r.ok for r in results] == [True, True, False]
+    assert results[0].jar.name == "demo-0.1.0+26.1.2-neoforge.jar" and results[0].jar.exists()
+    assert built == [("26.1.2", "neoforge"), ("1.21.1", "fabric"), ("26.1.2", "forge")]
+    neo = ws.root / ".modstudio/release/26.1.2-neoforge"
+    assert (neo / "src/main/resources/META-INF/neoforge.mods.toml").exists()
+    # Files only the Fabric pack writes are gone from the NeoForge copy.
+    assert not (neo / "src/main/resources/fabric.mod.json").exists()
+    assert not (neo / "src/main/java/com/example/demo/client/ModClient.java").exists()
+    assert json.loads((neo / "modstudio.json").read_text())["loader"] == "neoforge"
+    assert json.loads((ws.root / "modstudio.json").read_text())["loader"] == "fabric"
+    assert any("build failed" in m for m in messages)
+
+
+def test_mixin_crash_is_explained():
+    from modstudio.core import crash
+
+    report = crash.analyze(crash.CrashReport("x", (
+        "org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException: @Inject annotation on "
+        "demo$x could not find any targets matching 'tickServer' in com.example.demo.mixin.TickHookMixin\n")))
+    assert report.findings[0].title == "A mixin could not be applied: com.example.demo.mixin.TickHookMixin"

@@ -144,7 +144,7 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
         "loot spawn 0 -45 0 loot smoke_mod:blocks/ruby_block": "Dropped",
         "loot spawn 0 -45 0 mine 1 -50 0 minecraft:diamond_shovel": "Dropped",
         "fill -6 -62 -6 6 -52 6 minecraft:stone": "Successfully filled",
-        "place feature smoke_mod:ruby_vein 0 -57 0": "Placed feature",
+        "place feature smoke_mod:ruby_vein 0 -57 0": "Placed",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:

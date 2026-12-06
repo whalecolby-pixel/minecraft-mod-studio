@@ -54,6 +54,13 @@ def load_crash(workspace_root: Path, instance: str, console_text: str = "") -> C
 
 # (regex, title, advice) - advice may use {0}, {1} for the regex groups.
 PATTERNS: list[tuple[str, str, str]] = [
+    (r"(?:InvalidInjectionException|InvalidMixinException)[^\n]*?([\w.$]+Mixin)",
+     "A mixin could not be applied: {0}",
+     "The class or method name in the Mixin designer is wrong for this Minecraft version (or the method's "
+     "return type does not match). Open the mixin in the studio and check the names, e.g. with mcsrc.dev."),
+    (r"Critical injection failure:[^\n]*",
+     "A mixin could not find its injection point",
+     "The method named in the Mixin designer does not exist or has a different shape in this version."),
     (r"requires (?:any version of |version )?([\w\-]+)(?:[^\n]*?), which is missing",
      "A required mod is missing: {0}",
      "Add it in the Mods tab (search for it), or remove the mod that needs it."),
