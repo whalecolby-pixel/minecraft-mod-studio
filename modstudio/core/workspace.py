@@ -1,0 +1,166 @@
+"""Mod workspaces: project metadata, creation from template packs, and run-folder layout."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from modstudio.core import gradle_wrapper
+from modstudio.core.generator import RenderReport, pack_name, render_pack
+from modstudio.core.settings import Settings
+from modstudio.core.versions import get_loader_versions
+
+PROJECT_FILE = "modstudio.json"
+ELEMENTS_DIR = "elements"
+RUN_DIRS = ("run/client1", "run/client2", "run/server")
+MODID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+
+
+@dataclass
+class Project:
+    mod_id: str
+    name: str
+    package: str
+    mc_version: str
+    loader: str
+    version: str = "0.1.0"
+    authors: list[str] = field(default_factory=list)
+    description: str = ""
+    loader_versions: dict = field(default_factory=dict)
+    schema: int = 1
+
+    @property
+    def main_class(self) -> str:
+        return "".join(part.capitalize() for part in self.mod_id.split("_")) + "Mod"
+
+    @property
+    def package_path(self) -> str:
+        return self.package.replace(".", "/")
+
+    def validate(self) -> list[str]:
+        problems = []
+        if not MODID_RE.match(self.mod_id):
+            problems.append("Mod ID must be 2-64 characters: lowercase letters, digits and _, starting with a letter.")
+        if not re.match(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$", self.package):
+            problems.append("Package must look like com.example.mymod (lowercase, at least two parts).")
+        if not self.name.strip():
+            problems.append("Display name is required.")
+        return problems
+
+
+def template_context(project: Project, settings: Settings) -> dict:
+    versions = get_loader_versions(project.mc_version, project.loader)
+    lv = {**versions.values, **project.loader_versions}
+    return {
+        "project": project,
+        "mod_id": project.mod_id,
+        "mod_name": project.name,
+        "mod_version": project.version,
+        "package": project.package,
+        "package_path": project.package_path,
+        "main_class": project.main_class,
+        "mc_version": project.mc_version,
+        "loader": project.loader,
+        "lv": lv,
+        "java_version": versions.java,
+        "unobfuscated": versions.unobfuscated,
+        "authors": project.authors,
+        "description": project.description,
+        "settings": settings,
+    }
+
+
+class Workspace:
+    def __init__(self, root: Path, project: Project):
+        self.root = root
+        self.project = project
+
+    # ---------------------------------------------------------------- loading
+    @classmethod
+    def open(cls, root: Path) -> "Workspace":
+        data = json.loads((root / PROJECT_FILE).read_text(encoding="utf-8"))
+        known = {k: v for k, v in data.items() if k in Project.__dataclass_fields__}
+        return cls(root, Project(**known))
+
+    def save(self) -> None:
+        (self.root / PROJECT_FILE).write_text(json.dumps(asdict(self.project), indent=2) + "\n", encoding="utf-8")
+
+    # --------------------------------------------------------------- creation
+    @classmethod
+    def create(
+        cls,
+        root: Path,
+        project: Project,
+        settings: Settings,
+        accept_eula: bool = False,
+        install_wrapper: bool = True,
+        wrapper_jar: Path | None = None,
+    ) -> "Workspace":
+        problems = project.validate()
+        if problems:
+            raise ValueError("\n".join(problems))
+        if root.exists() and any(root.iterdir()):
+            raise FileExistsError(f"{root} already exists and is not empty")
+        root.mkdir(parents=True, exist_ok=True)
+        workspace = cls(root, project)
+        workspace.save()
+        (root / ELEMENTS_DIR).mkdir(exist_ok=True)
+        workspace.regenerate(settings)
+        workspace.provision_run_dirs(settings, accept_eula)
+        if install_wrapper:
+            gradle_version = get_loader_versions(project.mc_version, project.loader).gradle
+            gradle_wrapper.install_wrapper(root, gradle_version, wrapper_jar)
+        return workspace
+
+    def regenerate(self, settings: Settings) -> RenderReport:
+        """Re-render every template. Protected regions in existing files are kept."""
+        context = template_context(self.project, settings)
+        pack = pack_name(self.project.loader, context["unobfuscated"])
+        return render_pack(pack, context, self.root)
+
+    def provision_run_dirs(self, settings: Settings, accept_eula: bool) -> None:
+        for rel in RUN_DIRS:
+            (self.root / rel / "mods").mkdir(parents=True, exist_ok=True)
+        server = self.root / "run" / "server"
+        props = server / "server.properties"
+        if not props.exists():
+            props.write_text(
+                "# Written by Minecraft Mod Studio for local testing\n"
+                "online-mode=false\n"
+                "level-name=world\n"
+                "level-type=minecraft\\:flat\n"
+                "generate-structures=false\n"
+                "spawn-monsters=false\n"
+                "difficulty=peaceful\n"
+                "gamemode=creative\n"
+                "motd=Mod Studio test server\n"
+                "enable-rcon=true\n"
+                f"rcon.port={settings.rcon_port}\n"
+                f"rcon.password={settings.rcon_password}\n"
+                "enable-command-block=true\n",
+                encoding="utf-8",
+            )
+        eula = server / "eula.txt"
+        if accept_eula:
+            eula.write_text(
+                "# Accepted in Minecraft Mod Studio (https://aka.ms/MinecraftEULA)\neula=true\n",
+                encoding="utf-8",
+            )
+
+    # ---------------------------------------------------------------- helpers
+    @property
+    def elements_dir(self) -> Path:
+        return self.root / ELEMENTS_DIR
+
+    def list_elements(self) -> list[dict]:
+        if not self.elements_dir.is_dir():
+            return []
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.elements_dir.glob("*.json"))]
+
+    def main_source_dir(self) -> Path:
+        return self.root / "src" / "main" / "java"
+
+    def classes_output_dir(self) -> Path:
+        return self.root / "build" / "classes" / "java" / "main"

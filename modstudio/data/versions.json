@@ -1,0 +1,15 @@
+{
+  "_comment": "Bundled defaults per Minecraft version and loader. 'Refresh versions' in the New Project dialog pulls newer loader builds from the web into the user's config folder. Version 1 ships the Fabric 26.1.x pack only; other loaders are added by adding a template pack and an entry here.",
+  "versions": {
+    "26.1.1": {
+      "loaders": {
+        "fabric": {
+          "gradle": "9.4.0",
+          "loom": "1.15-SNAPSHOT",
+          "loader": "0.18.4",
+          "fabric_api": "0.145.3+26.1.1"
+        }
+      }
+    }
+  }
+}

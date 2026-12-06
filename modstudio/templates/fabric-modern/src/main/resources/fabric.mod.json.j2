@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "{{ mod_id }}",
+  "version": "${version}",
+  "name": {{ mod_name | tojson }},
+  "description": {{ description | tojson }},
+  "authors": {{ authors | tojson }},
+  "license": "All-Rights-Reserved",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["{{ package }}.{{ main_class }}"]
+  },
+  "depends": {
+    "fabricloader": ">={{ lv.loader }}",
+    "minecraft": "~{{ mc_version }}",
+    "java": ">={{ java_version }}",
+    "fabric-api": "*"
+  }
+}
