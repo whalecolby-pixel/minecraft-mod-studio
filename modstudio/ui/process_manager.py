@@ -15,6 +15,20 @@ class ProcessManager(QObject):
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._processes: dict[str, QProcess] = {}
+        # Each run's output is also written to <log_dir>/<key>.log, where the MCP server
+        # and the crash explainer read it.
+        self.log_dir: Path | None = None
+        self.output.connect(self._log)
+
+    def _log(self, key: str, text: str) -> None:
+        if not self.log_dir:
+            return
+        try:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+            with open(self.log_dir / f"{key}.log", "a", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError:
+            pass
 
     def is_running(self, key: str) -> bool:
         process = self._processes.get(key)
@@ -39,6 +53,8 @@ class ProcessManager(QObject):
         process.finished.connect(lambda code, _status: self._finished(key, code))
         process.errorOccurred.connect(lambda err: self.output.emit(key, f"[studio] process error: {err}\n"))
         self._processes[key] = process
+        if self.log_dir:
+            (self.log_dir / f"{key}.log").unlink(missing_ok=True)
         self.output.emit(key, f"[studio] $ {' '.join(argv)}\n")
         process.start(argv[0], argv[1:])
         self.started.emit(key)

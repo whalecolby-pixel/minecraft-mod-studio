@@ -76,6 +76,17 @@ class SettingsDialog(QDialog):
         self.auto_join.setChecked(settings.auto_join_server)
         test_form.addRow("", self.auto_join)
 
+        online_box = QGroupBox("Online services (optional)")
+        online_form = QFormLayout(online_box)
+        self.curseforge_key = QLineEdit(settings.curseforge_api_key)
+        self.curseforge_key.setEchoMode(QLineEdit.PasswordEchoOnEdit)
+        self.curseforge_key.setPlaceholderText("From console.curseforge.com; Modrinth needs no key")
+        self.anthropic_key = QLineEdit(settings.anthropic_api_key)
+        self.anthropic_key.setEchoMode(QLineEdit.PasswordEchoOnEdit)
+        self.anthropic_key.setPlaceholderText("For Ask Claude in Explain Crash; from console.anthropic.com")
+        online_form.addRow("CurseForge API key", self.curseforge_key)
+        online_form.addRow("Anthropic API key", self.anthropic_key)
+
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
@@ -83,6 +94,7 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(jdk_box)
         layout.addWidget(test_box)
+        layout.addWidget(online_box)
         layout.addWidget(buttons)
         for major in self._jdk_edits:
             self._check(major)
@@ -144,5 +156,7 @@ class SettingsDialog(QDialog):
         s.rcon_port = self.rcon_port.value()
         s.rcon_password = self.rcon_password.text()
         s.auto_join_server = self.auto_join.isChecked()
+        s.curseforge_api_key = self.curseforge_key.text().strip()
+        s.anthropic_api_key = self.anthropic_key.text().strip()
         s.save()
         self.accept()

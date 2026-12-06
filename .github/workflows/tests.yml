@@ -52,9 +52,23 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
       - name: Virtual display for the client
-        run: sudo apt-get update && sudo apt-get install -y xvfb mesa-utils libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y xvfb mesa-utils libgl1-mesa-dri imagemagick
       - run: pip install -r requirements.txt
-      - name: Build, run the server and join with Client 1
+      - name: Build, run the server and check the content
+        run: python tools/smoke_mod.py "$RUNNER_TEMP/smoke" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }}
+      # Software-rendered client on a virtual display: informative, not required
+      # (GitHub runners have no GPU, so this can be slow or fail for reasons that
+      # do not happen on a real machine).
+      - name: Client 1 joins the server (best effort)
+        continue-on-error: true
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
-        run: xvfb-run -a -s "-screen 0 1280x720x24" python tools/smoke_mod.py "$RUNNER_TEMP/smoke" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --client
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python tools/smoke_mod.py "$RUNNER_TEMP/smoke2" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --client
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: client-${{ matrix.loader }}-${{ matrix.mc }}
+          path: |
+            ${{ runner.temp }}/smoke2/client1.log
+            ${{ runner.temp }}/smoke2/client1-screen.png
+          if-no-files-found: ignore

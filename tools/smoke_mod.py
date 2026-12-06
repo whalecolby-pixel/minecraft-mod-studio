@@ -27,7 +27,7 @@ from modstudio.core.settings import Settings  # noqa: E402
 from modstudio.core.workspace import Project, Workspace  # noqa: E402
 
 SERVER_TIMEOUT = 900
-CLIENT_TIMEOUT = 900
+CLIENT_TIMEOUT = 480
 
 
 def main(target: Path, mc: str, loader: str, client: bool) -> int:
@@ -75,6 +75,7 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
         return 1
 
     checks = {
+        "forceload add 0 0": "",
         "setblock 0 -50 0 smoke_mod:ruby_block": "Changed the block",
         "setblock 1 -50 0 smoke_mod:soft_dirt": "Changed the block",
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby",count:1}}': "Summoned",
@@ -84,11 +85,12 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:
         for command, expected in checks.items():
             reply = rcon.command(command)
-            ok = expected in reply
+            ok = expected in reply if expected else True
             failed += not ok
             print(f"[smoke] /{command} -> {reply!r} {'OK' if ok else 'FAILED'}", flush=True)
+    client_ok = True
     if client:
-        failed += not run_client(target, settings, joined)
+        client_ok = run_client(target, settings, joined)
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:
         rcon.command("stop")
     try:
@@ -96,7 +98,10 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
     except subprocess.TimeoutExpired:
         proc.kill()
     print("SMOKE TEST", "FAILED" if failed else "PASSED")
-    return 1 if failed else 0
+    if failed:
+        return 1
+    # 3 = content checks passed but the client did not join (CI runs the client without a GPU).
+    return 0 if client_ok else 3
 
 
 def run_client(target: Path, settings: Settings, joined: threading.Event) -> bool:
@@ -106,6 +111,8 @@ def run_client(target: Path, settings: Settings, joined: threading.Event) -> boo
     client = subprocess.Popen(argv, cwd=target, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     ok = joined.wait(CLIENT_TIMEOUT)
     print(f"[smoke] Client 1 joined the server: {'OK' if ok else 'FAILED'}", flush=True)
+    if not ok and os.environ.get("DISPLAY"):
+        subprocess.call(["import", "-window", "root", str(target / "client1-screen.png")])
     client.terminate()
     try:
         client.wait(60)

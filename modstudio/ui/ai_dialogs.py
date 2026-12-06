@@ -1,0 +1,162 @@
+"""Explain Crash dialog and the Connect AI (MCP server) dialog."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+)
+
+from modstudio.core import ai_explain, crash
+from modstudio.core.settings import Settings
+from modstudio.core.versions import LOADER_LABELS
+from modstudio.core.workspace import Workspace
+from modstudio.ui.background import run_in_background
+
+
+class CrashDialog(QDialog):
+    def __init__(self, workspace: Workspace, settings: Settings, console_text: dict[str, str],
+                 instance: str = "client1", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.workspace = workspace
+        self.settings = settings
+        self.console_text = console_text
+        self.report: crash.CrashReport | None = None
+        self.setWindowTitle("Explain Crash")
+        self.resize(860, 640)
+
+        self.instance = QComboBox()
+        for key, label in (("client1", "Client 1"), ("client2", "Client 2"), ("server", "Server"), ("build", "Build")):
+            self.instance.addItem(label, key)
+        self.instance.setCurrentIndex(max(0, self.instance.findData(instance)))
+        self.instance.currentIndexChanged.connect(lambda _i: self.load())
+        self.source = QLabel()
+        self.diagnosis = QPlainTextEdit(readOnly=True)
+        self.claude = QPlainTextEdit(readOnly=True)
+        self.claude.setPlaceholderText("Ask Claude for a plain-words explanation (needs an Anthropic API key in Settings).")
+        self.excerpt = QPlainTextEdit(readOnly=True)
+        self.ask = QPushButton("Ask Claude")
+        self.ask.clicked.connect(self.ask_claude)
+        copy = QPushButton("Copy Report")
+        copy.clicked.connect(self.copy)
+
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Instance:"))
+        top.addWidget(self.instance)
+        top.addWidget(self.source, 1)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.ask)
+        buttons.addWidget(copy)
+        buttons.addStretch(1)
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addWidget(QLabel("<b>What the studio found</b>"))
+        layout.addWidget(self.diagnosis, 2)
+        layout.addWidget(QLabel("<b>Claude's explanation</b>"))
+        layout.addWidget(self.claude, 2)
+        layout.addWidget(QLabel("<b>Log excerpt</b>"))
+        layout.addWidget(self.excerpt, 3)
+        layout.addLayout(buttons)
+        self.load()
+
+    def load(self) -> None:
+        key = self.instance.currentData()
+        self.report = crash.load_crash(self.workspace.root, key, self.console_text.get(key, ""))
+        self.claude.clear()
+        if not self.report:
+            self.source.setText("No crash report or error found for this instance.")
+            self.diagnosis.setPlainText("")
+            self.excerpt.setPlainText("")
+            self.ask.setEnabled(False)
+            return
+        self.ask.setEnabled(True)
+        self.source.setText(f"From: {self.report.source}")
+        self.diagnosis.setPlainText(self.report.summary)
+        self.excerpt.setPlainText(crash.excerpt(self.report.text, 12000))
+
+    def ask_claude(self) -> None:
+        if not self.report:
+            return
+        p = self.workspace.project
+        facts = (f"{LOADER_LABELS.get(p.loader, p.loader)} mod '{p.mod_id}' for Minecraft {p.mc_version}, "
+                 f"made with Minecraft Mod Studio (items/blocks generated from JSON; custom code in protected regions).")
+        text = crash.excerpt(self.report.text, 30000)
+        findings = self.report.summary
+        self.ask.setEnabled(False)
+        self.claude.setPlainText("Asking Claude…")
+
+        def done(answer: str) -> None:
+            self.claude.setPlainText(answer)
+            self.ask.setEnabled(True)
+
+        def failed(exc: Exception) -> None:
+            self.claude.setPlainText(str(exc))
+            self.ask.setEnabled(True)
+
+        key = self.settings.anthropic_api_key
+        run_in_background(lambda: ai_explain.explain(text, facts, key, findings), done, failed)
+
+    def copy(self) -> None:
+        if self.report:
+            QGuiApplication.clipboard().setText(
+                f"{self.report.summary}\n\n{self.claude.toPlainText()}\n\n{crash.excerpt(self.report.text, 12000)}")
+
+
+def mcp_config(project_root: Path) -> dict:
+    """Claude Desktop / Claude Code MCP config for this project."""
+    package_root = Path(__file__).resolve().parent.parent.parent
+    return {"mcpServers": {"minecraft-mod-studio": {
+        "command": sys.executable,
+        "args": ["-m", "modstudio.mcp_server", "--project", str(project_root)],
+        "cwd": str(package_root),
+        "env": {"PYTHONPATH": str(package_root)},
+    }}}
+
+
+class ConnectAiDialog(QDialog):
+    def __init__(self, workspace: Workspace, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Connect an AI assistant (MCP)")
+        self.resize(760, 520)
+        config = mcp_config(workspace.root)
+        server = config["mcpServers"]["minecraft-mod-studio"]
+        self.json_text = json.dumps(config, indent=2)
+        args = " ".join(f'"{a}"' if " " in a else a for a in server["args"])
+        self.cli_text = (f'claude mcp add minecraft-mod-studio --env PYTHONPATH="{server["env"]["PYTHONPATH"]}" '
+                         f'-- "{server["command"]}" {args}')
+
+        intro = QLabel(
+            "The studio includes an MCP server, so Claude can read this project, add items and blocks, "
+            "run builds, read the console logs, explain crashes and send server commands.<br><br>"
+            "<b>Claude Desktop:</b> Settings → Developer → Edit Config, then merge this into "
+            "<code>claude_desktop_config.json</code> and restart Claude Desktop.")
+        intro.setWordWrap(True)
+        json_box = QPlainTextEdit(self.json_text, readOnly=True)
+        copy_json = QPushButton("Copy Desktop Config")
+        copy_json.clicked.connect(lambda: self._copy(self.json_text))
+        cli_label = QLabel("<b>Claude Code:</b> run this once in a terminal.")
+        cli_box = QPlainTextEdit(self.cli_text, readOnly=True)
+        cli_box.setMaximumHeight(80)
+        copy_cli = QPushButton("Copy Command")
+        copy_cli.clicked.connect(lambda: self._copy(self.cli_text))
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addWidget(copy_json)
+        row.addWidget(copy_cli)
+        row.addStretch(1)
+        row.addWidget(close)
+        layout = QVBoxLayout(self)
+        layout.addWidget(intro)
+        layout.addWidget(json_box, 1)
+        layout.addWidget(cli_label)
+        layout.addWidget(cli_box)
+        layout.addLayout(row)
+
+    def _copy(self, text: str) -> None:
+        QGuiApplication.clipboard().setText(text)
+        QMessageBox.information(self, "Copied", "Copied to the clipboard.")

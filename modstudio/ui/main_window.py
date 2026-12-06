@@ -22,7 +22,10 @@ from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
 from modstudio.core.versions import LOADER_LABELS, get_loader_versions
 from modstudio.core.workspace import PROJECT_FILE, Workspace
+from modstudio.core.loadout import Loadout
+from modstudio.ui.ai_dialogs import ConnectAiDialog, CrashDialog
 from modstudio.ui.console_tabs import ConsoleTabs
+from modstudio.ui.mods_dialog import ModsDialog
 from modstudio.ui.element_dialog import ElementDialog
 from modstudio.ui.new_project_dialog import NewProjectDialog
 from modstudio.ui.process_manager import ProcessManager
@@ -83,6 +86,9 @@ class MainWindow(QMainWindow):
         self.act_regenerate = action("Regenerate Files", self.regenerate)
         self.act_folder = action("Open Folder", self.open_folder)
         bar.addSeparator()
+        self.act_mods = action("Mods", self.open_mods)
+        self.act_ai = action("Connect AI", self.open_connect_ai)
+        bar.addSeparator()
         action("Settings", self.open_settings, "Ctrl+,")
 
     def _build_layout(self) -> None:
@@ -126,9 +132,10 @@ class MainWindow(QMainWindow):
         self.btn_stop = self._button("Stop All", self.processes.stop_all)
         self.btn_reload = self._button("Hot-Reload Assets && Data", self.hot_reload_assets)
         self.btn_swap = self._button("Hot-Swap Java", self.hot_swap)
+        self.btn_crash = self._button("Explain Crash", self.explain_crash)
         launch_row = QHBoxLayout()
         for widget in (self.btn_build, self.btn_client1, self.btn_client2, self.btn_server, self.btn_pair,
-                       self.btn_stop, self.btn_reload, self.btn_swap):
+                       self.btn_stop, self.btn_reload, self.btn_swap, self.btn_crash):
             launch_row.addWidget(widget)
         launch_row.addStretch(1)
 
@@ -179,7 +186,7 @@ class MainWindow(QMainWindow):
         for widget in (self.btn_build, self.btn_client1, self.btn_client2, self.btn_server, self.btn_pair,
                        self.btn_reload, self.btn_swap, self.btn_checkpoint, self.btn_mark, self.btn_revert,
                        self.btn_revert_working, self.command_input, self.act_regenerate, self.act_folder,
-                       self.btn_add_item, self.btn_add_block):
+                       self.btn_add_item, self.btn_add_block, self.act_mods, self.act_ai, self.btn_crash):
             widget.setEnabled(has)
         selected = has and self.elements_list.currentItem() is not None
         for widget in (self.btn_edit_element, self.btn_delete_element, self.btn_give):
@@ -229,6 +236,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Could not open project", str(exc))
             return
         self.snapshots = Snapshots(root)
+        self.processes.log_dir = root / ".modstudio" / "logs"
         self.settings.add_recent(root)
         self.settings.save()
         p = self.workspace.project
@@ -257,6 +265,23 @@ class MainWindow(QMainWindow):
             self.consoles.append("build", f"[studio] Regenerated {len(report.written)} file(s); "
                                           f"{len(report.unchanged)} unchanged. Protected regions were kept.\n")
         return True
+
+    def open_mods(self) -> None:
+        if self.workspace:
+            ModsDialog(self.workspace, self.settings, self).exec()
+
+    def open_connect_ai(self) -> None:
+        if self.workspace:
+            ConnectAiDialog(self.workspace, self).exec()
+
+    def explain_crash(self) -> None:
+        if not self.workspace:
+            return
+        texts = {key: self.consoles.text(key) for key in INSTANCES}
+        current = self.consoles.currentIndex()
+        keys = list(INSTANCES)
+        instance = keys[current] if 0 <= current < len(keys) else "client1"
+        CrashDialog(self.workspace, self.settings, texts, instance, self).exec()
 
     # ============================================================ elements
     def _refresh_elements(self, select: str | None = None) -> None:
@@ -381,6 +406,10 @@ class MainWindow(QMainWindow):
         home, jbr = java
         if not self.processes.running_keys():
             self._last_swap = time.time()
+        if instance in GAME_INSTANCES:
+            loaded = Loadout(self.workspace.root).sync(instance.key)
+            if loaded:
+                self.consoles.append(instance.key, f"[studio] Extra mods: {', '.join(loaded)}\n")
         join = ""
         if instance in (CLIENT1, CLIENT2) and self.settings.auto_join_server and self.processes.is_running(SERVER.key):
             join = launcher.join_address(self.settings)
@@ -441,6 +470,8 @@ class MainWindow(QMainWindow):
                 callback(code)
             elif code == 0:
                 self.consoles.append("build", "[studio] Build succeeded. Use Mark Working Build to tag it.\n")
+        if code not in (0, 15, 143) and key in INSTANCES:
+            self.consoles.append(key, "[studio] It stopped with an error. Press Explain Crash for a plain-words reading.\n")
 
     # ============================================================ hot reload
     def hot_reload_assets(self) -> None:

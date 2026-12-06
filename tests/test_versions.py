@@ -34,3 +34,20 @@ def test_user_overrides_merge():
 def test_unknown_loader():
     with pytest.raises(KeyError):
         versions.get_loader_versions("26.1.1", "forge")
+
+
+def test_neoforge_and_forge_pickers():
+    from modstudio.core import version_resolver as vr
+
+    neo = ["21.1.267", "21.1.268", "26.1.2.69-beta", "26.1.2.130", "26.1.1.15-beta"]
+    assert vr.pick_neoforge(neo, "1.21.1") == "21.1.268"
+    assert vr.pick_neoforge(neo, "26.1.2") == "26.1.2.130"
+    assert vr.pick_neoforge(neo, "26.1.1") == "26.1.1.15-beta"
+    assert vr.pick_forge(["1.21.1-52.1.21", "26.1.2-64.1.5", "26.1.2-64.1.6"], "26.1.2") == "26.1.2-64.1.6"
+
+
+def test_every_catalog_loader_has_a_pack():
+    from modstudio.core import versions
+
+    assert versions.loaders_for("26.1.2") == ["fabric", "forge", "neoforge", "quilt"]
+    assert versions.loaders_for("1.21.1") == ["fabric", "neoforge"]
