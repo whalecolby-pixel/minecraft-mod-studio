@@ -508,3 +508,8 @@ def placeholder_png(name: str, kind: str) -> bytes:
     header = struct.pack(">IIBBBBB", 16, 16, 8, 6, 0, 0, 0)  # 8-bit RGBA
     return (PNG_MAGIC + _png_chunk(b"IHDR", header) + _png_chunk(b"IDAT", zlib.compress(b"".join(rows)))
             + _png_chunk(b"IEND", b""))
+
+
+# Designer elements (Milestone 7) live in their own module; register them here so
+# from_json and ElementStore know them.
+import modstudio.core.designers  # noqa: E402,F401

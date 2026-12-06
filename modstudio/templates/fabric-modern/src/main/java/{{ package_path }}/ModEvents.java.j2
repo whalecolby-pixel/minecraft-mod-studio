@@ -1,0 +1,82 @@
+package {{ package }};
+
+{% import "_macros/events.j2" as ev with context %}
+{{ ev.common_imports() }}
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.{{ "Identifier" if unobfuscated else "ResourceLocation" }};
+import net.minecraft.world.InteractionResult;
+{% if not unobfuscated %}
+import net.minecraft.world.InteractionResultHolder;
+{% endif %}
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.fabricmc.fabric.api.biome.v1.BiomeModifications;
+import net.fabricmc.fabric.api.biome.v1.BiomeSelectors;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+
+/**
+ * Event graphs and ore generation from the studio. Generated: edit them in the
+ * studio's designers, or put your own code in the protected region.
+ */
+public final class ModEvents {
+    private ModEvents() {
+    }
+
+    public static void register() {
+{% for e in events %}
+        // Event: {{ e.display_name }}
+{% if e.trigger == "block_broken" %}
+        PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, blockEntity) -> {
+            if ({{ e.target_check("state.getBlock()", mod_id) }} && player instanceof ServerPlayer serverPlayer) {
+{{ e.java_body("server", mod_id, package, 4) }}
+            }
+        });
+{% elif e.trigger == "block_used" %}
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+            BlockPos pos = hit.getBlockPos();
+            if (hand == InteractionHand.MAIN_HAND && {{ e.target_check("level.getBlockState(pos).getBlock()", mod_id) }}) {
+{{ ev.split(e) }}            }
+            return InteractionResult.PASS;
+        });
+{% elif e.trigger == "item_used" %}
+        UseItemCallback.EVENT.register((player, level, hand) -> {
+            BlockPos pos = player.blockPosition();
+            if (hand == InteractionHand.MAIN_HAND && {{ e.target_check("player.getItemInHand(hand).getItem()", mod_id) }}) {
+{{ ev.split(e) }}            }
+            return {{ "InteractionResult.PASS" if unobfuscated else "InteractionResultHolder.pass(player.getItemInHand(hand))" }};
+        });
+{% elif e.trigger == "player_joined" %}
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            ServerPlayer serverPlayer = handler.getPlayer();
+            Player player = serverPlayer;
+            Level level = serverPlayer.level();
+            BlockPos pos = serverPlayer.blockPosition();
+{{ e.java_body("server", mod_id, package, 3) }}
+        });
+{% elif e.trigger == "entity_killed" %}
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
+            if (damageSource.getEntity() instanceof ServerPlayer serverPlayer
+                    && {{ e.target_check("entity.getType()", mod_id) }}) {
+                Player player = serverPlayer;
+                Level level = entity.level();
+                BlockPos pos = entity.blockPosition();
+{{ e.java_body("server", mod_id, package, 4) }}
+            }
+        });
+{% endif %}
+{% endfor %}
+{% for o in ores %}
+        // Ore generation: {{ o.display_name }}
+        BiomeModifications.addFeature(BiomeSelectors.{{ o.fabric_selector }}(), GenerationStep.Decoration.UNDERGROUND_ORES,
+                ResourceKey.create(Registries.PLACED_FEATURE, {{ "Identifier" if unobfuscated else "ResourceLocation" }}.fromNamespaceAndPath("{{ mod_id }}", "{{ o.name }}")));
+{% endfor %}
+        // <protected-region id="register">
+        // </protected-region>
+    }
+
+{{ ev.run_helper() }}
+}

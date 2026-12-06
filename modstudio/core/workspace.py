@@ -10,9 +10,9 @@ from pathlib import Path
 from modstudio.core import gradle_wrapper
 from modstudio.core import bbmodel
 from modstudio.core.elements import (
-    BlockElement, Element, ElementStore, ItemElement, RecipeElement, SoundElement, placeholder_png,
+    BlockElement, Element, ElementError, ElementStore, ItemElement, RecipeElement, SoundElement, placeholder_png,
 )
-from modstudio.core.generator import RenderReport, pack_name, render_element, render_pack
+from modstudio.core.generator import RenderReport, pack_manifest, pack_name, render_element, render_pack
 from modstudio.core.settings import Settings
 from modstudio.core.versions import get_loader_versions
 
@@ -76,6 +76,11 @@ def element_context(elements: list[Element]) -> dict:
         "recipes": [e for e in elements if isinstance(e, RecipeElement)],
         "sounds": [e for e in elements if isinstance(e, SoundElement)],
         "custom_models": {},
+        "events": [e for e in elements if e.type == "event"],
+        "screens": [e for e in elements if e.type == "screen"],
+        "packets": [e for e in elements if e.type == "packet"],
+        "mixins": [e for e in elements if e.type == "mixin"],
+        "ores": [e for e in elements if e.type == "ore"],
     }
 
 
@@ -100,6 +105,22 @@ def template_context(project: Project, settings: Settings, elements: list[Elemen
         "description": project.description,
         "settings": settings,
     }
+
+
+def check_pack_support(pack: str, elements: list[Element], project: Project) -> None:
+    """Cross-element checks, and element types the pack cannot generate yet (pack.json "unsupported")."""
+    screens = {e.name for e in elements if e.type == "screen"}
+    problems = []
+    for element in elements:
+        if element.type == "event":
+            problems += [f"{element.name}.json: {p}" for p in element.validate(screens)]
+    unsupported = set(pack_manifest(pack).get("unsupported", []))
+    kinds = sorted({e.kind_label for e in elements if e.type in unsupported})
+    if kinds:
+        problems.append(f"{', '.join(kinds)} elements are not supported for {project.loader} {project.mc_version} "
+                        "yet. Remove them or pick another loader.")
+    if problems:
+        raise ElementError("\n".join(problems))
 
 
 def _copy_if_changed(data: bytes, destination: Path) -> Path:
@@ -159,6 +180,8 @@ class Workspace:
         store = self.element_store
         elements = store.load_all()
         context = template_context(self.project, settings, elements)
+        pack = pack_name(self.project.loader, context["unobfuscated"])
+        check_pack_support(pack, elements, self.project)
         models = context["custom_models"]
         for element in elements:
             if element.custom_model:
@@ -166,7 +189,6 @@ class Workspace:
                 folder = "block" if element.type == "block" else "item"
                 models[element.name] = json.dumps(
                     bbmodel.resolve_textures(model, self.project.mod_id, folder), indent=2)
-        pack = pack_name(self.project.loader, context["unobfuscated"])
         report = render_pack(pack, context, self.root)
         owned: list[Path] = []
         for element in elements:

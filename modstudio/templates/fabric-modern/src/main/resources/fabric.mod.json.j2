@@ -8,8 +8,12 @@
   "license": "All-Rights-Reserved",
   "environment": "*",
   "entrypoints": {
-    "main": ["{{ package }}.{{ main_class }}"]
+    "main": ["{{ package }}.{{ main_class }}"],
+    "client": ["{{ package }}.client.ModClient"]
   },
+{% if mixins %}
+  "mixins": ["{{ mod_id }}.mixins.json"],
+{% endif %}
   "depends": {
     "fabricloader": {{ (">=" ~ lv.loader if lv.loader is defined else "*") | tojson }},
     "minecraft": "~{{ mc_version }}",

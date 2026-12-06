@@ -66,6 +66,11 @@ def available_packs(templates_dir: Path = TEMPLATES_DIR) -> list[str]:
                   if p.is_dir() and p.name != "common" and not p.name.startswith(("shared-", "_")))
 
 
+def pack_manifest(pack: str, templates_dir: Path = TEMPLATES_DIR) -> dict:
+    manifest = templates_dir / pack / PACK_MANIFEST
+    return json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
+
+
 def pack_layers(pack: str, templates_dir: Path = TEMPLATES_DIR) -> list[Path]:
     """Folders rendered for a pack, lowest first: common, the pack's ``layers``, the pack itself.
 

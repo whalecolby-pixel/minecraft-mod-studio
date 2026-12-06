@@ -26,6 +26,7 @@ public final class {{ main_class }} {
         ModContent.ITEMS.register(modBusGroup);
         ModContent.TABS.register(modBusGroup);
         BuildCreativeModeTabContentsEvent.BUS.addListener(ModContent::addToVanillaTabs);
+        ModEvents.register();
         // <protected-region id="on-initialize">
         // </protected-region>
     }

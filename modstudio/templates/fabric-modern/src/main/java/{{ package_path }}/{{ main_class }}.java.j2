@@ -20,6 +20,8 @@ public class {{ main_class }} implements ModInitializer {
     public void onInitialize() {
         LOGGER.info("{{ mod_name }} is loading");
         ModContent.initialize();
+        ModEvents.register();
+        ModNetwork.register();
         // <protected-region id="on-initialize">
         // </protected-region>
     }

@@ -22,6 +22,8 @@ public class {{ main_class }} {
     public {{ main_class }}(IEventBus modEventBus, ModContainer modContainer) {
         LOGGER.info("{{ mod_name }} is loading");
         ModContent.register(modEventBus);
+        ModEvents.register();
+        ModNetwork.register(modEventBus);
         // <protected-region id="on-initialize">
         // </protected-region>
     }

@@ -25,6 +25,9 @@ import base64  # noqa: E402
 import json  # noqa: E402
 
 from modstudio.core import bbmodel  # noqa: E402
+from modstudio.core.designers import (  # noqa: E402
+    EventElement, MixinElement, OreElement, PacketElement, ScreenElement,
+)
 from modstudio.core.elements import BlockElement, ItemElement, RecipeElement, placeholder_png  # noqa: E402
 from modstudio.core.rcon import RconClient  # noqa: E402
 from modstudio.core.settings import Settings  # noqa: E402
@@ -66,6 +69,37 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
                              key={"P": "#minecraft:planks", "R": "ruby"}, result="ruby_lamp"))
     store.save(RecipeElement("dust_cutting", "", recipe_type="stonecutting", ingredients=["ruby_block"],
                              result="ruby_dust", count=4))
+    # Milestone 7 designers: these must compile on every loader and load in the server.
+    store.save(EventElement("lucky_dirt", "", trigger="block_broken", target="soft_dirt", nodes=[
+        {"id": "s", "kind": "trigger"},
+        {"id": "c", "kind": "chance", "params": {"percent": 30}},
+        {"id": "g", "kind": "give", "params": {"item": "ruby", "count": 1}},
+        {"id": "m", "kind": "message", "params": {"text": "Lucky!"}},
+        {"id": "e", "kind": "effect", "params": {"effect": "minecraft:speed", "seconds": 5, "level": 2}},
+    ], links=[["s", "next", "c"], ["c", "yes", "g"], ["g", "next", "m"], ["c", "no", "e"]]))
+    store.save(EventElement("ruby_guide", "", trigger="item_used", target="ruby", nodes=[
+        {"id": "s", "kind": "trigger"}, {"id": "o", "kind": "open_screen", "params": {"screen": "guide"}},
+        {"id": "h", "kind": "holding", "params": {"item": "ruby"}}, {"id": "x", "kind": "xp", "params": {"amount": 1}},
+    ], links=[["s", "next", "o"], ["o", "next", "h"], ["h", "yes", "x"]]))
+    for trigger in ("block_used", "player_joined", "entity_killed"):
+        store.save(EventElement(f"on_{trigger}", "", trigger=trigger, nodes=[
+            {"id": "s", "kind": "trigger"}, {"id": "k", "kind": "sneaking"},
+            {"id": "a", "kind": "command", "params": {"command": "say hello"}}],
+            links=[["s", "next", "k"], ["k", "no", "a"]]))
+    store.save(ScreenElement("guide", "Ruby Guide", widgets=[
+        {"type": "box", "x": 0, "y": 0, "w": 200, "h": 20, "color": "#335577"},
+        {"type": "label", "x": 8, "y": 6, "w": 120, "h": 10, "text": "Ruby guide", "color": "#ffffff"},
+        {"type": "button", "x": 10, "y": 110, "w": 85, "h": 20, "text": "Home", "action": "command",
+         "value": "spawnpoint"},
+        {"type": "button", "x": 105, "y": 110, "w": 85, "h": 20, "text": "Close", "action": "close"}]))
+    store.save(OreElement("ruby_vein", "", block="ruby_block", vein_size=12, veins_per_chunk=6, min_y=-64, max_y=0))
+    if loader != "forge":
+        store.save(PacketElement("ping", "", fields=[{"name": "amount", "type": "int"},
+                                                     {"name": "where", "type": "blockpos"}]))
+        store.save(PacketElement("pong", "", direction="to_client",
+                                 fields=[{"name": "text", "type": "string"}, {"name": "ok", "type": "bool"}]))
+        store.save(MixinElement("server_start", "", target_class="net.minecraft.server.dedicated.DedicatedServer",
+                                method="initServer", returns="boolean", log_message="[smoke] mixin applied"))
     ws.regenerate(settings)
 
     build = launcher.gradle_command(target, ["build"], settings, debug=False)
@@ -109,6 +143,8 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
         "setblock 2 -50 0 smoke_mod:ruby_lamp": "Changed the block",
         "loot spawn 0 -45 0 loot smoke_mod:blocks/ruby_block": "Dropped",
         "loot spawn 0 -45 0 mine 1 -50 0 minecraft:diamond_shovel": "Dropped",
+        "fill -6 -62 -6 6 -52 6 minecraft:stone": "Successfully filled",
+        "place feature smoke_mod:ruby_vein 0 -57 0": "Placed feature",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:
@@ -123,6 +159,9 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
     for line in problems:
         print(f"[smoke] data error: {line.rstrip()}", flush=True)
     failed += len(problems)
+    if loader != "forge" and not any("[smoke] mixin applied" in line for line in lines):
+        print("[smoke] the mixin did not run", flush=True)
+        failed += 1
     client_ok = True
     if client:
         client_ok = run_client(target, settings, joined)

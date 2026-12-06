@@ -23,3 +23,8 @@ description={{ description | tojson }}
     versionRange="[{{ mc_version }}]"
     ordering="NONE"
     side="BOTH"
+{% if mixins %}
+
+[[mixins]]
+    config="{{ mod_id }}.mixins.json"
+{% endif %}

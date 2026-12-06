@@ -1,0 +1,76 @@
+package {{ package }}.client;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+// <protected-region id="imports">
+// </protected-region>
+
+/** {{ el.display_name }}: designed in Minecraft Mod Studio. Edit the layout in the studio's screen designer. */
+public class {{ el.class_name }} extends Screen {
+    private static final int PANEL_WIDTH = {{ el.width }};
+    private static final int PANEL_HEIGHT = {{ el.height }};
+
+    public {{ el.class_name }}() {
+        super(Component.literal({{ el.title | tojson }}));
+    }
+
+    private int left() {
+        return (this.width - PANEL_WIDTH) / 2;
+    }
+
+    private int top() {
+        return (this.height - PANEL_HEIGHT) / 2;
+    }
+
+    @Override
+    protected void init() {
+        int left = left();
+        int top = top();
+{% for w in el.java_widgets() if w.type == "button" %}
+        this.addRenderableWidget(Button.builder(Component.literal({{ w.text_java }}), button -> {
+{% if w.action == "command" %}
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft.player != null) {
+                minecraft.player.connection.sendCommand({{ w.value_java }});
+            }
+            this.onClose();
+{% elif w.action == "screen" %}
+            Minecraft.getInstance().setScreen(new {{ w.target_class }}());
+{% else %}
+            this.onClose();
+{% endif %}
+        }).bounds(left + {{ w.x }}, top + {{ w.y }}, {{ w.w }}, {{ w.h }}).build());
+{% endfor %}
+        // <protected-region id="init">
+        // </protected-region>
+    }
+
+    @Override
+    public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        super.render(graphics, mouseX, mouseY, partialTick);
+        int left = left();
+        int top = top();
+        graphics.renderOutline(left - 1, top - 1, PANEL_WIDTH + 2, PANEL_HEIGHT + 2, 0xFFFFFFFF);
+{% for w in el.java_widgets() %}
+{% if w.type == "box" %}
+        graphics.fill(left + {{ w.x }}, top + {{ w.y }}, left + {{ w.x + w.w }}, top + {{ w.y + w.h }}, {{ w.argb }});
+{% elif w.type == "label" %}
+        graphics.drawString(this.font, {{ w.text_java }}, left + {{ w.x }}, top + {{ w.y }}, {{ w.argb }}, true);
+{% endif %}
+{% endfor %}
+        // <protected-region id="render">
+        // </protected-region>
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return {{ "true" if el.pause_game else "false" }};
+    }
+
+    // <protected-region id="members">
+    // </protected-region>
+}
