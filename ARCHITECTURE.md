@@ -9,37 +9,50 @@ minecraft-mod-studio/
 ├── modstudio/
 │   ├── __main__.py            Entry point: python -m modstudio
 │   ├── app.py                 QApplication setup and dark Fusion theme
+│   ├── mcp_server.py          MCP server (stdio) for Claude Desktop / Claude Code: python -m modstudio.mcp_server --project <dir>
 │   ├── core/                  Pure Python, no Qt: everything here is unit-tested
 │   │   ├── paths.py           Package, template, config and cache folders (pathlib only)
 │   │   ├── settings.py        Settings dataclass <-> <config>/settings.json
-│   │   ├── versions.py        Version catalog, Java mapping, unobfuscated (26.1+) check
-│   │   ├── version_resolver.py Pull newest Fabric Loader / Fabric API from fabricmc.net
+│   │   ├── versions.py        Version catalog, Java mapping, unobfuscated (26.1+) check, loaders_for()
+│   │   ├── version_resolver.py Pull newest loader / API versions (Fabric meta, NeoForge and Forge maven)
 │   │   ├── jdk.py             JDK probe (version, JBR?), discovery, per-MC-version selection
 │   │   ├── gradle_wrapper.py  Download/cache wrapper jar; write gradlew, gradlew.bat
-│   │   ├── elements.py        Item/block element model, validation, elements/ store, placeholder PNGs
-│   │   ├── generator.py       Render a template pack with Jinja2 (paths are templates too)
+│   │   ├── elements.py        Item, block, recipe and sound elements; elements/ store; placeholder PNGs; ogg conversion
+│   │   ├── designers.py       Event graph, screen, packet, mixin and ore elements (event graphs compile to Java here)
+│   │   ├── bbmodel.py         Blockbench .bbmodel / Java model import into elements/models/
+│   │   ├── generator.py       Render template packs and their layers with Jinja2 (paths are templates too)
 │   │   ├── protected_regions.py Keep user code between region markers on regeneration
 │   │   ├── workspace.py       Project model (modstudio.json), create/open/regenerate, run dirs
 │   │   ├── launcher.py        Instances (Build, Client 1/2, Server) and Gradle argv
 │   │   ├── jdwp.py            Minimal JDWP client: ClassesBySignature + RedefineClasses
 │   │   ├── rcon.py            Source RCON client for the dev command bar
-│   │   └── git_snapshots.py   Checkpoints, working-build tag, revert (GitPython)
+│   │   ├── git_snapshots.py   Checkpoints, working-build tag, revert (GitPython)
+│   │   ├── mod_sources.py     Modrinth and CurseForge search, files, dependencies, verified download
+│   │   ├── loadout.py         mods/ folder and per-instance loadouts, synced into run/<instance>/mods
+│   │   ├── crash.py           Find crash reports, match known problems, excerpt
+│   │   ├── ai_explain.py      Ask Claude to explain a crash (Anthropic SDK)
+│   │   └── release.py         Build and server-test the mod for several versions/loaders, collect jars
 │   ├── ui/                    PySide6 widgets
-│   │   ├── main_window.py     Toolbar, project panel, launch bar, dev bar, consoles, Git bar
-│   │   ├── process_manager.py One QProcess per instance, merged output, JAVA_HOME per run
+│   │   ├── main_window.py     Toolbar, content panel, launch bar, dev bar, consoles, Git bar, Blockbench watcher
+│   │   ├── process_manager.py One QProcess per instance, merged output, logs in .modstudio/logs
 │   │   ├── console_tabs.py    Build / Client 1 / Client 2 / Server log tabs
-│   │   ├── element_dialog.py  Item and block editor forms (texture picker, block presets)
+│   │   ├── background.py      run_in_background() on a QThreadPool
+│   │   ├── element_dialog.py  Item and block editors (texture, presets, drops, 3D model import)
+│   │   ├── model_preview.py   3D model preview widget and display-position dialog
+│   │   ├── data_dialogs.py    Recipe and sound editors
+│   │   ├── event_editor.py    Event node-graph editor
+│   │   ├── screen_designer.py Screen layout designer
+│   │   ├── designer_dialogs.py Packet, mixin and ore-generation forms
+│   │   ├── mods_dialog.py     Mod browser and loadout table
+│   │   ├── ai_dialogs.py      Explain Crash and Connect AI dialogs
+│   │   ├── release_dialog.py  Release matrix dialog
 │   │   ├── new_project_dialog.py
 │   │   └── settings_dialog.py
 │   ├── data/versions.json     Bundled version catalog
-│   └── templates/
-│       ├── common/            Files every pack gets (.gitignore, .gitattributes)
-│       └── fabric-modern/     Fabric on unobfuscated Minecraft 26.1+
-│           ├── _item/, _block/  Per-element templates (rendered once per element)
-│           └── src/.../ModContent.java.j2  Registers every element
-├── tools/smoke_mod.py         CI: build a sample mod, start the server, check content over RCON
-├── tests/                     pytest suite (fake JDWP/RCON servers, offscreen Qt smoke test)
-└── .github/workflows/tests.yml  pytest on Linux, Windows, macOS; real Fabric build + server run
+│   └── templates/             Template packs (see below)
+├── tools/smoke_mod.py         CI: build a sample mod with every element type, run the server, check over RCON
+├── tests/                     pytest suite (fake JDWP/RCON/HTTP, offscreen Qt tests)
+└── .github/workflows/tests.yml  pytest on Linux, Windows, macOS; a real build + server run per pack
 ```
 
 ## Data schemas
@@ -52,51 +65,56 @@ minecraft-mod-studio/
 | `name` | str | display name |
 | `package` | str | Java package, e.g. `com.example.mymod` |
 | `mc_version` | str | Minecraft version, a key in the catalog |
-| `loader` | str | `fabric` (v1); `forge`, `neoforge`, `quilt` later |
+| `loader` | str | `fabric`, `neoforge`, `forge` or `quilt` (what the catalog offers for the version) |
 | `version` | str | mod version (semver) |
 | `authors` | list[str] | |
 | `description` | str | |
 | `loader_versions` | dict | per-project overrides of catalog values |
 | `schema` | int | file format version, currently 1 |
 
-### `elements/*.json`
+### `elements/`
 
-One loader-neutral file per item or block, named `<name>.json`. Textures the user picks
-are copied to `elements/textures/<name>.png`; without one, a 16x16 placeholder is
-generated. Unknown keys are ignored, so newer files still open in older builds.
+One loader-neutral JSON file per element, `elements/<name>.json` (names are unique across
+types). Unknown keys are ignored, so newer files still open in older builds. Side files:
 
-Common keys:
+| path | what |
+|---|---|
+| `elements/textures/<name>.png` | item/block texture (a placeholder is generated without one) |
+| `elements/textures/<name>_<n>.png` | extra textures of an imported model |
+| `elements/models/<name>.json` | imported model; texture refs are `{TEX}<texture name>` placeholders |
+| `elements/sounds/<name>.ogg` | sound file |
 
-| key | type | meaning |
-|---|---|---|
-| `type` | str | `item` or `block` |
-| `name` | str | registry path, `^[a-z][a-z0-9_]{0,63}$`; the id is `<mod_id>:<name>` |
-| `display_name` | str | English name (`en_us.json`) |
-| `creative_tab` | str | `mod` (the mod's own tab) or a vanilla tab: `building_blocks`, `colored_blocks`, `natural_blocks`, `functional_blocks`, `redstone_blocks`, `tools_and_utilities`, `combat`, `food_and_drinks`, `ingredients`, `spawn_eggs` |
-| `schema` | int | currently 1 |
+Common keys: `type`, `name` (`^[a-z][a-z0-9_]{0,63}$`, id `<mod_id>:<name>`),
+`display_name`, `creative_tab`, `schema` (1). Item ids in any field may be `ruby` (this
+mod), `minecraft:diamond`, or where allowed a tag `#minecraft:planks`.
 
-Item keys: `stack_size` (1-99, default 64), `rarity` (`common`, `uncommon`, `rare`,
-`epic`), `fire_resistant` (bool).
+| type | keys |
+|---|---|
+| `item` | `stack_size` (1-99), `rarity` (`common`, `uncommon`, `rare`, `epic`), `fire_resistant`, `model_source` (watched Blockbench file) |
+| `block` | `hardness`, `resistance`, `sound` (`stone`, `wood`, `gravel`, `grass`, `metal`, `glass`, `wool`, `sand`, `amethyst`, `deepslate`), `tool` (`none`, `pickaxe`, `axe`, `shovel`, `hoe`), `tool_level` (`any`, `stone`, `iron`, `diamond`), `requires_tool`, `light_level` (0-15), `drops` (`self`, `item`, `nothing`), `drop_item`, `drop_min`, `drop_max`, `fortune`, `silk_touch`, `model_source` |
+| `recipe` | `recipe_type` (`shaped`, `shapeless`, `smelting`, `blasting`, `smoking`, `campfire_cooking`, `stonecutting`), `pattern` (rows), `key` (letter → item), `ingredients`, `result`, `count`, `experience`, `cooking_time` |
+| `sound` | `display_name` is the subtitle; `volume`, `pitch`, `stream` |
+| `ore` | `block`, `deepslate_block`, `vein_size`, `veins_per_chunk`, `min_y`, `max_y`, `dimension` (`overworld`, `nether`, `end`) |
+| `event` | `trigger` (`block_broken`, `block_used`, `item_used`, `player_joined`, `entity_killed`), `target`, `nodes` (`[{id, kind, params, x, y}]`, one `trigger` node), `links` (`[[from, port, to]]`, port `next`/`yes`/`no`) |
+| `screen` | `title`, `width`, `height`, `pause_game`, `widgets` (`[{type: label/button/box, x, y, w, h, text, color, action: close/command/screen, value}]`) |
+| `packet` | `direction` (`to_server`, `to_client`), `fields` (`[{name, type: int/float/bool/string/blockpos}]`, 1-6) |
+| `mixin` | `target_class`, `method`, `returns`, `at` (`HEAD`, `RETURN`, `TAIL`), `cancellable`, `side` (`common`, `client`, `server`), `log_message` |
 
-Block keys: `hardness` (float, stone 1.5), `resistance` (float, stone 6), `sound`
-(`stone`, `wood`, `gravel`, `grass`, `metal`, `glass`, `wool`, `sand`, `amethyst`,
-`deepslate`), `tool` (`none`, `pickaxe`, `axe`, `shovel`, `hoe`), `tool_level` (`any`,
-`stone`, `iron`, `diamond`), `requires_tool` (bool: drops only with the right tool),
-`light_level` (0-15). Every block also gets a block item.
+Event node kinds and their params are in `designers.NODE_SPECS`. Conditions compile to
+Java (`level.getRandom()`, `player.isShiftKeyDown()`, …); actions compile to commands
+run through `ModEvents.run(player, pos, command)`, which executes them as the player at
+the event position with full permission and no chat output. `open_screen` runs on the
+client side of `block_used` / `item_used`.
 
-What `fabric-modern` generates from them:
+`.modstudio/generated.json` lists every file the last regeneration wrote (pack files and
+element files), so files of deleted elements, or of a previous loader, are removed.
 
-- `ModContent.java`: registers blocks (with block items) and items, the mod's creative
-  tab if any element uses it, and `CreativeModeTabEvents` entries for vanilla tabs.
-  The main class calls `ModContent.initialize()`.
-- Per item (`_item/`): `items/<name>.json`, `models/item/<name>.json`, `textures/item/<name>.png`.
-- Per block (`_block/`): `blockstates/`, `models/block/` (cube_all), `items/`,
-  `textures/block/`, and `data/<mod_id>/loot_table/blocks/<name>.json`.
-- Shared: `lang/en_us.json` entries and `data/minecraft/tags/block/mineable/<tool>.json`
-  and `needs_<tier>_tool.json`, written only when some block uses them.
+### `mods/loadout.json`
 
-`.modstudio/generated.json` lists the files generated for elements, so a deleted
-element's files are removed on the next regeneration.
+`{"mods": [{"filename", "title", "version", "source" (modrinth/curseforge/local),
+"project_id", "enabled": {"client1": bool, "client2": bool, "server": bool}}]}`. Jars sit
+in `mods/`; before a launch `Loadout.sync` copies enabled jars into `run/<instance>/mods/`
+and records them in `.modstudio-managed.json` there, so jars added by hand stay.
 
 ### `versions.json` (bundled in `modstudio/data/`, user overrides in `<config>/versions.json`)
 
@@ -104,40 +122,97 @@ element's files are removed on the next regeneration.
 {"versions": {"<mc version>": {"loaders": {"<loader>": {"gradle": "...", "...": "..."}}}}}
 ```
 
-Fabric keys: `gradle`, `loom`, `loader`, `fabric_api`. The user file is merged over the
-bundled one key by key, so a refresh only replaces what it found.
+Keys per loader: Fabric `gradle`, `loom`, `loader`, `fabric_api`; NeoForge `gradle`,
+`moddev`, `neoforge` (+ `parchment` for 1.21.1); Forge `gradle`, `forgegradle`, `forge`;
+Quilt `gradle`, `loom`, `quilt_loader`, `fabric_api`. The user file is merged over the
+bundled one key by key.
 
 ### `settings.json` (`<config>` is the platformdirs user config folder, e.g. `~/.config/MinecraftModStudio`)
 
 `jdk_paths` (`"8"`, `"17"`, `"21"`, `"25"` → JDK home), `use_jbr_enhanced_redefinition`,
 `client1_username`, `client2_username`, `client1_debug_port` (5005), `client2_debug_port`
 (5006), `server_debug_port` (5007), `auto_join_server` (true), `server_port` (25565),
-`rcon_port` (25575), `rcon_password`,
-`default_workspace_root`, `recent_projects`, `curseforge_api_key`.
+`rcon_port` (25575), `rcon_password`, `default_workspace_root`, `recent_projects`,
+`curseforge_api_key`, `anthropic_api_key`.
+
+### Workspace folders
+
+`run/client1`, `run/client2`, `run/server` (game folders; clients get an `options.txt`
+that skips first-launch screens), `mods/` (loadout), `elements/`, `releases/<version>/`
+(release jars), `.modstudio/logs/` (console logs, `build.log`, `release-*.log`),
+`.modstudio/release/<mc>-<loader>/` (release build copies).
 
 ## Template packs
 
 A pack is `templates/<loader>-<era>`; era is `modern` for unobfuscated Minecraft (26.1+)
-and `legacy` for older versions. `generator.render_pack` renders `common/` and then the
-pack. Path segments are Jinja expressions (`{{ package_path }}`, `{{ mod_id }}`); files
-ending in `.j2` are rendered and lose the suffix, other files are copied as-is. A
-template that renders to only whitespace is skipped and an older copy is deleted, which
-is how optional files (tags) work. Top-level `_<type>/` folders are per-element
-templates: `render_pack` skips them and `render_element` renders them once per element
-with `el` in the context.
+and `legacy` for older versions. `versions.loaders_for(mc)` offers a loader only if the
+catalog has it and its pack exists.
+
+Packs are built from layers. `pack.json` lists them: `{"layers": [...], "unsupported":
+[element types]}`. `generator.pack_layers` returns `common`, the listed layers, then the
+pack; a file in a later layer replaces the same output path from an earlier one.
+
+| pack | layers |
+|---|---|
+| `fabric-modern` | `shared-modern` |
+| `fabric-legacy` | `shared-legacy`, `fabric-modern` (overrides build files and `ModContent`) |
+| `quilt-modern` | `shared-modern`, `fabric-modern` (Fabric Loom + Quilt Loader, Fabric API code) |
+| `neoforge-modern` | `shared-modern` |
+| `neoforge-legacy` | `shared-legacy`, `neoforge-modern` |
+| `forge-modern` | `shared-modern`; `unsupported`: `packet`, `mixin` |
+
+`shared-*` hold loader-neutral resources and code: models, blockstates, client items
+(modern only), loot tables, recipes, tags, lang, `sounds.json`, worldgen features,
+screens, payload records, mixin classes and `<mod_id>.mixins.json`. Loader packs hold the
+build files, the main class, `ModContent` (registration), `ModEvents` (event hooks, Fabric
+ore biome modifications) and `ModNetwork` (payload registration; Fabric also
+`client/ModClient`). NeoForge/Forge add ore biome modifiers as data files.
+
+Path segments are Jinja expressions (`{{ package_path }}`, `{{ mod_id }}`,
+`{{ el.name }}`); `.j2` files are rendered and lose the suffix, other files are copied.
+A template that renders to only whitespace is skipped and an older copy deleted (optional
+files). Top-level `_<type>/` folders are per-element templates, rendered once per element
+of that type with `el` in the context. Shared Jinja macros live in `templates/_macros/`.
 
 Context variables: `mod_id`, `mod_name`, `mod_version`, `package`, `package_path`,
-`main_class`, `mc_version`, `loader`, `lv` (catalog values for this loader), `java_version`,
-`unobfuscated`, `authors`, `description`, `settings`, `project`, and for elements
-`elements`, `items`, `blocks`, `mod_tab_elements`, `vanilla_tabs` (tab key → elements).
+`main_class`, `mc_version`, `loader`, `lv` (catalog values), `java_version`,
+`unobfuscated`, `authors`, `description`, `settings`, `project`, and element lists
+`elements` (blocks then items), `items`, `blocks`, `mod_tab_elements`, `vanilla_tabs`,
+`recipes`, `sounds`, `events`, `screens`, `packets`, `mixins`, `ores`, `custom_models`
+(element name → resolved model JSON).
 
-To add a loader or era: add `templates/<loader>-<era>/`, add catalog entries in
-`versions.json`, and (if the loader names its run tasks differently) adjust `launcher.py`.
+To add a loader or era: add `templates/<loader>-<era>/` (with `pack.json` layers), add
+catalog entries in `versions.json`, and if needed pickers in `version_resolver.py`.
+
+## Mods, AI and crashes
+
+- `mod_sources.Modrinth` uses the public v2 API; `CurseForge` needs the user's API key
+  (game 432, class 6). `resolve_with_dependencies` follows required dependencies;
+  `download` checks the file hash.
+- `mcp_server.create_server(root)` exposes tools: `project_info`, `list_elements`,
+  `save_item`, `save_block`, `save_recipe`, `import_model`, `delete_element`,
+  `regenerate_files`, `list_files`, `read_file`, `write_file` (only `src/`, `elements/`
+  and Gradle files), `build`, `read_log`, `explain_crash`, `server_command`.
+  **Connect AI** shows the Claude Desktop config and the `claude mcp add` command.
+- `crash.analyze` matches known patterns (missing mods/dependencies, wrong Java, mixin
+  failures, missing methods/classes, …). **Ask Claude** sends the excerpt to the Claude
+  API with the user's key.
+
+## Release packager
+
+`release.run_release(workspace, targets, settings, test_server)` for each target: copies
+the project (no `run/`, `build/`, `.git`, `releases/`) to
+`.modstudio/release/<mc>-<loader>/`, sets the version and loader, regenerates (stale files
+of the original loader are removed via `generated.json`), installs the Gradle wrapper,
+runs `gradlew build` with the matching JDK, copies the jar to
+`releases/<version>/<mod_id>-<version>+<mc>-<loader>.jar`, and optionally starts the
+server (RCON and game ports +100) until it is ready, then stops it.
 
 ## Test launcher
 
-The generated `build.gradle` defines Loom runs `client1`, `client2` and `server`
-(tasks `runClient1`, `runClient2`, `runServer`) with their own run folders. Launch flags
+Every pack's `build.gradle` defines runs `client1`, `client2` and `server` (Loom runs,
+ModDevGradle runs or ForgeGradle runs; tasks `runClient1`, `runClient2`, `runServer`)
+with their own run folders. Launch flags
 come from Gradle properties the studio passes on the command line:
 
 | property | effect |
