@@ -45,9 +45,6 @@ python -m modstudio
 
 Or just run `./run.sh` from the folder: it sets everything up on first run and starts the app.
 
-```bash
-```
-
 On Linux, Qt needs a few system libraries if they are not already installed:
 `sudo apt install libegl1 libxkbcommon0 libfontconfig1` (Debian/Ubuntu).
 
