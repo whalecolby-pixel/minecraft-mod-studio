@@ -33,6 +33,15 @@ dependencies {
 def studioProp = { String key, String fallback -> providers.gradleProperty(key).getOrElse(fallback) }
 def studioDebug = studioProp('modstudio.debug', 'false') == 'true'
 def studioJbr = studioProp('modstudio.jbr', 'false') == 'true'
+// When set (host:port), clients skip the title screen and join that server.
+def studioJoin = studioProp('modstudio.join', '')
+def studioClientArgs = { String user ->
+    def args = ['--username', user]
+    if (studioJoin) {
+        args += ['--quickPlayMultiplayer', studioJoin]
+    }
+    return args
+}
 def studioVmArgs = { String port ->
     def args = []
     if (studioDebug) {
@@ -50,14 +59,14 @@ loom {
             client()
             configName = 'Client 1'
             runDir = 'run/client1'
-            programArgs('--username', studioProp('modstudio.client1.username', 'Player1'))
+            programArgs(studioClientArgs(studioProp('modstudio.client1.username', 'Player1')))
             vmArgs(studioVmArgs(studioProp('modstudio.client1.debugPort', '5005')))
         }
         client2 {
             client()
             configName = 'Client 2'
             runDir = 'run/client2'
-            programArgs('--username', studioProp('modstudio.client2.username', 'Player2'))
+            programArgs(studioClientArgs(studioProp('modstudio.client2.username', 'Player2')))
             vmArgs(studioVmArgs(studioProp('modstudio.client2.debugPort', '5006')))
         }
         server {

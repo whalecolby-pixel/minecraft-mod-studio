@@ -28,8 +28,9 @@ INSTANCES = {i.key: i for i in (BUILD, CLIENT1, CLIENT2, SERVER)}
 GAME_INSTANCES = (CLIENT1, CLIENT2, SERVER)
 
 
-def studio_properties(settings: Settings, debug: bool, jbr: bool) -> list[str]:
+def studio_properties(settings: Settings, debug: bool, jbr: bool, join: str = "") -> list[str]:
     return [
+        f"-Pmodstudio.join={join}",
         f"-Pmodstudio.client1.username={settings.client1_username}",
         f"-Pmodstudio.client2.username={settings.client2_username}",
         f"-Pmodstudio.client1.debugPort={settings.client1_debug_port}",
@@ -46,9 +47,17 @@ def gradle_command(
     settings: Settings,
     debug: bool = True,
     jbr: bool = False,
+    join: str = "",
 ) -> list[str]:
-    """Full argv, e.g. ['./gradlew', 'runClient1', '-Pmodstudio.debug=true', ...]."""
-    return [*gradlew_command(workspace), *tasks, "--console=plain", *studio_properties(settings, debug, jbr)]
+    """Full argv, e.g. ['./gradlew', 'runClient1', '-Pmodstudio.debug=true', ...].
+
+    ``join`` is a ``host:port`` the clients connect to on start (Minecraft's quick play).
+    """
+    return [*gradlew_command(workspace), *tasks, "--console=plain", *studio_properties(settings, debug, jbr, join)]
+
+
+def join_address(settings: Settings) -> str:
+    return f"localhost:{settings.server_port}"
 
 
 def debug_port(settings: Settings, instance: Instance) -> int | None:

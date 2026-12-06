@@ -8,13 +8,16 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from modstudio.core import gradle_wrapper
-from modstudio.core.generator import RenderReport, pack_name, render_pack
+from modstudio.core.elements import BlockElement, Element, ElementStore, ItemElement, placeholder_png
+from modstudio.core.generator import RenderReport, pack_name, render_element, render_pack
 from modstudio.core.settings import Settings
 from modstudio.core.versions import get_loader_versions
 
 PROJECT_FILE = "modstudio.json"
 ELEMENTS_DIR = "elements"
 RUN_DIRS = ("run/client1", "run/client2", "run/server")
+# Files generated for elements last time, so files of deleted elements can be removed.
+GENERATED_MANIFEST = ".modstudio/generated.json"
 MODID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 
 
@@ -50,10 +53,31 @@ class Project:
         return problems
 
 
-def template_context(project: Project, settings: Settings) -> dict:
+def element_context(elements: list[Element]) -> dict:
+    """Template variables for the element lists (sorted by name, blocks before items in tabs)."""
+    items = [e for e in elements if isinstance(e, ItemElement)]
+    blocks = [e for e in elements if isinstance(e, BlockElement)]
+    for block in blocks:
+        block.hardness, block.resistance = float(block.hardness), float(block.resistance)
+    ordered = blocks + items
+    vanilla_tabs: dict[str, list[Element]] = {}
+    for element in ordered:
+        if element.creative_tab != "mod":
+            vanilla_tabs.setdefault(element.creative_tab, []).append(element)
+    return {
+        "elements": ordered,
+        "items": items,
+        "blocks": blocks,
+        "mod_tab_elements": [e for e in ordered if e.creative_tab == "mod"],
+        "vanilla_tabs": vanilla_tabs,
+    }
+
+
+def template_context(project: Project, settings: Settings, elements: list[Element] | None = None) -> dict:
     versions = get_loader_versions(project.mc_version, project.loader)
     lv = {**versions.values, **project.loader_versions}
     return {
+        **element_context(elements or []),
         "project": project,
         "mod_id": project.mod_id,
         "mod_name": project.name,
@@ -115,10 +139,53 @@ class Workspace:
         return workspace
 
     def regenerate(self, settings: Settings) -> RenderReport:
-        """Re-render every template. Protected regions in existing files are kept."""
-        context = template_context(self.project, settings)
+        """Re-render every template and every element. Protected regions in existing files are kept.
+
+        Raises ElementError (before writing anything) if an element file is broken.
+        """
+        elements = self.element_store.load_all()
+        context = template_context(self.project, settings, elements)
         pack = pack_name(self.project.loader, context["unobfuscated"])
-        return render_pack(pack, context, self.root)
+        report = render_pack(pack, context, self.root)
+        owned: list[Path] = []
+        for element in elements:
+            element_report = render_element(pack, element.type, {**context, "el": element}, self.root)
+            report.extend(element_report)
+            owned += element_report.produced
+            texture = self._write_texture(element)
+            owned.append(texture)
+        report.removed += self._remove_stale(owned)
+        return report
+
+    def _write_texture(self, element: Element) -> Path:
+        folder = "block" if element.type == "block" else "item"
+        destination = (self.root / "src/main/resources/assets" / self.project.mod_id / "textures" / folder
+                       / f"{element.name}.png")
+        source = self.element_store.texture_for(element.name)
+        data = source.read_bytes() if source.exists() else placeholder_png(element.name, element.type)
+        if not destination.exists() or destination.read_bytes() != data:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+        return destination
+
+    def _remove_stale(self, owned: list[Path]) -> list[Path]:
+        manifest = self.root / GENERATED_MANIFEST
+        now = sorted({p.relative_to(self.root).as_posix() for p in owned})
+        before = []
+        if manifest.exists():
+            try:
+                before = json.loads(manifest.read_text(encoding="utf-8"))
+            except ValueError:
+                before = []
+        removed = []
+        for rel in set(before) - set(now):
+            path = self.root / rel
+            if path.is_file():
+                path.unlink()
+                removed.append(path)
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps(now, indent=1) + "\n", encoding="utf-8")
+        return removed
 
     def provision_run_dirs(self, settings: Settings, accept_eula: bool) -> None:
         for rel in RUN_DIRS:
@@ -136,6 +203,7 @@ class Workspace:
                 "difficulty=peaceful\n"
                 "gamemode=creative\n"
                 "motd=Mod Studio test server\n"
+                f"server-port={settings.server_port}\n"
                 "enable-rcon=true\n"
                 f"rcon.port={settings.rcon_port}\n"
                 f"rcon.password={settings.rcon_password}\n"
@@ -154,10 +222,9 @@ class Workspace:
     def elements_dir(self) -> Path:
         return self.root / ELEMENTS_DIR
 
-    def list_elements(self) -> list[dict]:
-        if not self.elements_dir.is_dir():
-            return []
-        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.elements_dir.glob("*.json"))]
+    @property
+    def element_store(self) -> ElementStore:
+        return ElementStore(self.elements_dir)
 
     def main_source_dir(self) -> Path:
         return self.root / "src" / "main" / "java"

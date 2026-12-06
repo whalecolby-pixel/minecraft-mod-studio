@@ -1,3 +1,4 @@
+import os
 import json
 
 import pytest
@@ -52,14 +53,15 @@ def test_create_fabric_workspace(tmp_path, fake_wrapper_jar):
     assert "enable-rcon=true" in server_props and f"rcon.password={settings.rcon_password}" in server_props
     assert "eula=true" in (root / "run/server/eula.txt").read_text()
 
-    assert (root / "gradlew").stat().st_mode & 0o111
+    if os.name != "nt":  # Windows has no executable bit; gradlew.bat is used there
+        assert (root / "gradlew").stat().st_mode & 0o111
     assert (root / "gradlew.bat").exists()
     wrapper_props = (root / "gradle/wrapper/gradle-wrapper.properties").read_text()
     assert "gradle-9.4.0-bin.zip" in wrapper_props
 
     reopened = Workspace.open(root)
     assert reopened.project.mod_id == "ruby_tools"
-    assert ws.list_elements() == []
+    assert ws.element_store.load_all() == []
 
 
 def test_eula_not_written_without_consent(tmp_path, fake_wrapper_jar):

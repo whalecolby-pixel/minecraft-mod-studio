@@ -19,6 +19,7 @@ public class {{ main_class }} implements ModInitializer {
     @Override
     public void onInitialize() {
         LOGGER.info("{{ mod_name }} is loading");
+        ModContent.initialize();
         // <protected-region id="on-initialize">
         // </protected-region>
     }
