@@ -1,0 +1,42 @@
+package {{ package }};
+
+import net.minecraft.server.level.ServerPlayer;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+
+// <protected-region id="imports">
+// </protected-region>
+
+/**
+ * Packets from the studio's packet designer. Write what happens when a packet
+ * arrives inside its protected region. Send packets with the helpers below.
+ */
+public final class ModNetwork {
+    private ModNetwork() {
+    }
+
+    public static void register() {
+{% for p in packets %}
+{% if p.direction == "to_server" %}
+        PayloadTypeRegistry.{{ "serverboundPlay" if unobfuscated else "playC2S" }}().register({{ p.class_name }}.TYPE, {{ p.class_name }}.STREAM_CODEC);
+        ServerPlayNetworking.registerGlobalReceiver({{ p.class_name }}.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            // <protected-region id="receive-{{ p.name }}">
+            // </protected-region>
+        });
+{% else %}
+        PayloadTypeRegistry.{{ "clientboundPlay" if unobfuscated else "playS2C" }}().register({{ p.class_name }}.TYPE, {{ p.class_name }}.STREAM_CODEC);
+{% endif %}
+{% endfor %}
+    }
+{% for p in packets if p.direction == "to_client" %}
+
+    /** Sends {{ p.display_name }} to one player. */
+    public static void send(ServerPlayer player, {{ p.class_name }} payload) {
+        ServerPlayNetworking.send(player, payload);
+    }
+{% endfor %}
+
+    // <protected-region id="members">
+    // </protected-region>
+}

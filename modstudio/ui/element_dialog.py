@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -12,10 +13,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from modstudio.core import bbmodel
 from modstudio.core.elements import (
     CREATIVE_TABS, RARITIES, SOUNDS, TOOL_LEVELS, TOOLS, BlockElement, Element, ElementError, ElementStore,
     ItemElement, placeholder_png,
 )
+from modstudio.ui.model_preview import DisplayDialog, default_model
 
 # name -> (hardness, resistance, sound, tool, tool_level, requires_tool)
 BLOCK_PRESETS = {
@@ -44,6 +47,10 @@ class ElementDialog(QDialog):
         self.kind = kind
         self.original = element
         self.texture_source: Path | None = None
+        # Custom model: a file picked in this dialog (imported on save), or removal of the current one.
+        self.model_file: Path | None = None
+        self.model_removed = False
+        self.display_override: dict | None = None
         self._name_touched = element is not None
         label = "Item" if kind == "item" else "Block"
         self.setWindowTitle(f"Edit {label}: {element.display_name}" if element else f"New {label}")
@@ -139,6 +146,56 @@ class ElementDialog(QDialog):
             pform.addRow("Light level (0-15)", self.light)
             layout.addWidget(props)
 
+            self.drops = QComboBox()
+            for key, title in (("self", "Itself"), ("item", "Another item"), ("nothing", "Nothing")):
+                self.drops.addItem(title, key)
+            self.drops.setCurrentIndex(max(0, self.drops.findData(e.drops)))
+            self.drop_item = QLineEdit(e.drop_item)
+            self.drop_item.setPlaceholderText("ruby, or minecraft:diamond")
+            self.drop_min = QSpinBox()
+            self.drop_min.setRange(0, 64)
+            self.drop_min.setValue(int(e.drop_min))
+            self.drop_max = QSpinBox()
+            self.drop_max.setRange(0, 64)
+            self.drop_max.setValue(int(e.drop_max))
+            amount = QHBoxLayout()
+            amount.addWidget(self.drop_min)
+            amount.addWidget(QLabel("to"))
+            amount.addWidget(self.drop_max)
+            self.fortune = QCheckBox("Fortune gives more (like ores)")
+            self.fortune.setChecked(bool(e.fortune))
+            self.silk_touch = QCheckBox("Silk Touch drops the block itself")
+            self.silk_touch.setChecked(bool(e.silk_touch))
+            drops = QGroupBox("When broken, drops")
+            dform = QFormLayout(drops)
+            dform.addRow("Drops", self.drops)
+            dform.addRow("Item", self.drop_item)
+            dform.addRow("How many", amount)
+            dform.addRow("", self.fortune)
+            dform.addRow("", self.silk_touch)
+            layout.addWidget(drops)
+            self.drops.currentIndexChanged.connect(self._update_drops)
+            self._update_drops()
+
+        # ---- custom 3D model (Blockbench)
+        self.model_source = e.model_source
+        self.model_note = QLabel()
+        self.model_note.setWordWrap(True)
+        import_button = QPushButton("Import Blockbench model…")
+        import_button.clicked.connect(self._choose_model)
+        self.preview_button = QPushButton("Preview && positions…")
+        self.preview_button.clicked.connect(self._preview)
+        self.remove_model_button = QPushButton("Use the plain shape")
+        self.remove_model_button.clicked.connect(self._remove_model)
+        model_buttons = QHBoxLayout()
+        for button in (import_button, self.preview_button, self.remove_model_button):
+            model_buttons.addWidget(button)
+        model_box = QGroupBox("3D model")
+        mlayout = QVBoxLayout(model_box)
+        mlayout.addWidget(self.model_note)
+        mlayout.addLayout(model_buttons)
+        layout.addWidget(model_box)
+
         hint = QLabel("<small>New items and blocks show up after the game restarts.</small>")
         layout.addWidget(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -146,6 +203,7 @@ class ElementDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self._show_texture()
+        self._show_model()
 
     # ---------------------------------------------------------------- helpers
     def _suggest_name(self, text: str) -> None:
@@ -163,6 +221,96 @@ class ElementDialog(QDialog):
         self.tool.setCurrentText(tool)
         self.tool_level.setCurrentText(level)
         self.requires_tool.setChecked(requires)
+
+    def _update_drops(self) -> None:
+        other = self.drops.currentData() == "item"
+        for widget in (self.drop_item, self.drop_min, self.drop_max, self.fortune, self.silk_touch):
+            widget.setEnabled(other)
+
+    # ------------------------------------------------------------ 3D model
+    def _has_model(self) -> bool:
+        if self.model_file:
+            return True
+        return bool(self.original and not self.model_removed and self.store.model_for(self.original.name).exists())
+
+    def _show_model(self) -> None:
+        if self.model_file:
+            note = f"Will import {self.model_file.name} when you save."
+        elif self._has_model():
+            note = "Custom model"
+            if self.model_source:
+                note += f" from {self.model_source}. The studio re-imports it whenever you save it in Blockbench."
+        else:
+            note = ("Plain cube." if self.kind == "block" else "Flat item sprite.") + \
+                " Import a Blockbench .bbmodel (or an exported Java model .json) for a custom shape."
+        self.model_note.setText(note)
+        self.remove_model_button.setEnabled(self._has_model())
+
+    def _choose_model(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a Blockbench model", str(Path.home()),
+                                              "Blockbench or Java model (*.bbmodel *.json)")
+        if not path:
+            return
+        try:
+            bbmodel.load_preview(Path(path), self.name.text() or "model")
+        except bbmodel.ModelImportError as exc:
+            QMessageBox.warning(self, "Cannot import", str(exc))
+            return
+        self.model_file = Path(path)
+        self.model_source = str(Path(path).resolve())
+        self.model_removed = False
+        self.display_override = None
+        self._show_model()
+
+    def _remove_model(self) -> None:
+        self.model_file = None
+        self.model_removed = True
+        self.model_source = ""
+        self.display_override = None
+        self._show_model()
+
+    def _current_model(self) -> tuple[dict, dict[str, QImage]]:
+        name = self.name.text().strip() or "model"
+        pngs: dict[str, bytes] = {}
+        if self.model_file:
+            model, pngs = bbmodel.load_preview(self.model_file, name)
+        elif self._has_model():
+            name = self.original.name
+            model = json.loads(self.store.model_for(name).read_text(encoding="utf-8"))
+        else:
+            model = default_model(self.kind, "{TEX}" + name)
+        images: dict[str, QImage] = {}
+        for value in model.get("textures", {}).values():
+            if not value.startswith("{TEX}"):
+                continue
+            tex = value[len("{TEX}"):]
+            image = QImage()
+            if tex in pngs:
+                image.loadFromData(pngs[tex])
+            elif tex == name and self.texture_source:
+                image.load(str(self.texture_source))
+            elif self.store.texture_for(tex).exists():
+                image.load(str(self.store.texture_for(tex)))
+            else:
+                image.loadFromData(placeholder_png(tex, self.kind))
+            images[value] = image
+        if self.display_override is not None:
+            model["display"] = self.display_override
+        return model, images
+
+    def _preview(self) -> None:
+        try:
+            model, images = self._current_model()
+        except (bbmodel.ModelImportError, OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Cannot preview", str(exc))
+            return
+        dialog = DisplayDialog(model, images, self)
+        if dialog.exec() == QDialog.Accepted:
+            if self._has_model():
+                self.display_override = dialog.result_display()
+            else:
+                QMessageBox.information(self, "Positions", "Positions are saved for imported models only. "
+                                        "Plain blocks and items use Minecraft's usual positions.")
 
     def _choose_texture(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Choose a texture", str(Path.home()), "PNG images (*.png)")
@@ -191,16 +339,32 @@ class ElementDialog(QDialog):
                       creative_tab=self.tab.currentData())
         if self.kind == "item":
             return ItemElement(**common, stack_size=self.stack.value(), rarity=self.rarity.currentText(),
-                               fire_resistant=self.fire.isChecked())
+                               fire_resistant=self.fire.isChecked(), model_source=self.model_source)
         return BlockElement(**common, hardness=round(self.hardness.value(), 2),
                             resistance=round(self.resistance.value(), 2), sound=self.sound.currentText(),
                             tool=self.tool.currentText(), tool_level=self.tool_level.currentText(),
-                            requires_tool=self.requires_tool.isChecked(), light_level=self.light.value())
+                            requires_tool=self.requires_tool.isChecked(), light_level=self.light.value(),
+                            drops=self.drops.currentData(), drop_item=self.drop_item.text().strip(),
+                            drop_min=self.drop_min.value(), drop_max=self.drop_max.value(),
+                            fortune=self.fortune.isChecked(), silk_touch=self.silk_touch.isChecked(),
+                            model_source=self.model_source)
 
     def _save(self) -> None:
+        if self.model_file:
+            self.model_source = str(self.model_file.resolve())
+        element = self.element()
         try:
-            self.store.save(self.element(), self.texture_source, old_name=self.original.name if self.original else None)
-        except (ElementError, OSError) as exc:
+            self.store.save(element, self.texture_source, old_name=self.original.name if self.original else None)
+            if self.model_removed and not self.model_file:
+                self.store.remove_model(element.name)
+            if self.model_file:
+                bbmodel.import_model(self.model_file, element.name, self.store.dir)
+            if self.display_override is not None and self.store.model_for(element.name).exists():
+                path = self.store.model_for(element.name)
+                model = json.loads(path.read_text(encoding="utf-8"))
+                model["display"] = self.display_override
+                path.write_text(json.dumps(model, indent=2) + "\n", encoding="utf-8")
+        except (ElementError, bbmodel.ModelImportError, OSError) as exc:
             QMessageBox.warning(self, "Cannot save", str(exc))
             return
         self.accept()

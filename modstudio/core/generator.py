@@ -14,6 +14,7 @@ per-element templates (``_item``, ``_block``); ``render_pack`` skips them and
 
 from __future__ import annotations
 
+import json
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,47 +57,73 @@ def pack_name(loader: str, unobfuscated: bool) -> str:
     return f"{loader}-{'modern' if unobfuscated else 'legacy'}"
 
 
+PACK_MANIFEST = "pack.json"
+
+
 def available_packs(templates_dir: Path = TEMPLATES_DIR) -> list[str]:
-    return sorted(p.name for p in templates_dir.iterdir() if p.is_dir() and p.name != "common")
+    """Packs a project can use: ``<loader>-<era>`` folders (``common`` and ``shared-*`` are layers)."""
+    return sorted(p.name for p in templates_dir.iterdir()
+                  if p.is_dir() and p.name != "common" and not p.name.startswith(("shared-", "_")))
+
+
+def pack_manifest(pack: str, templates_dir: Path = TEMPLATES_DIR) -> dict:
+    manifest = templates_dir / pack / PACK_MANIFEST
+    return json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
+
+
+def pack_layers(pack: str, templates_dir: Path = TEMPLATES_DIR) -> list[Path]:
+    """Folders rendered for a pack, lowest first: common, the pack's ``layers``, the pack itself.
+
+    A file in a later layer replaces the file with the same output path in an earlier one.
+    """
+    pack_dir = templates_dir / pack
+    if not pack_dir.is_dir():
+        raise FileNotFoundError(f"No template pack named {pack!r} in {templates_dir}")
+    layers = []
+    manifest = pack_dir / PACK_MANIFEST
+    if manifest.exists():
+        layers = json.loads(manifest.read_text(encoding="utf-8")).get("layers", [])
+    folders = [templates_dir / "common"] + [templates_dir / name for name in layers] + [pack_dir]
+    return [folder for folder in folders if folder.is_dir()]
+
+
+def _collect(folders: list[Path], subfolder: str | None) -> dict[str, Path]:
+    """Relative template path -> source file; later folders win."""
+    sources: dict[str, Path] = {}
+    for folder in folders:
+        base = folder / subfolder if subfolder else folder
+        if not base.is_dir():
+            continue
+        for source in sorted(p for p in base.rglob("*") if p.is_file()):
+            relative = source.relative_to(base)
+            if subfolder is None and (relative.parts[0].startswith("_") or relative.as_posix() == PACK_MANIFEST):
+                continue
+            sources[relative.as_posix()] = source
+    return sources
 
 
 def render_pack(pack: str, context: dict, target: Path, templates_dir: Path = TEMPLATES_DIR) -> RenderReport:
-    env = _environment(templates_dir)
-    report = RenderReport()
-    for pack_dir_name in ("common", pack):
-        pack_dir = templates_dir / pack_dir_name
-        if not pack_dir.is_dir():
-            if pack_dir_name == "common":
-                continue
-            raise FileNotFoundError(f"No template pack named {pack!r} in {templates_dir}")
-        _render_dir(env, templates_dir, pack_dir, context, target, report, skip_underscore=True)
-    return report
-
-
-def element_template_dir(pack: str, kind: str, templates_dir: Path = TEMPLATES_DIR) -> Path:
-    return templates_dir / pack / f"_{kind}"
+    sources = _collect(pack_layers(pack, templates_dir), None)
+    return _render_sources(sources, templates_dir, context, target)
 
 
 def render_element(pack: str, kind: str, context: dict, target: Path, templates_dir: Path = TEMPLATES_DIR) -> RenderReport:
-    """Render ``<pack>/_<kind>/`` for one element. ``context`` must hold ``el``."""
+    """Render every layer's ``_<kind>/`` folder for one element. ``context`` must hold ``el``."""
+    sources = _collect(pack_layers(pack, templates_dir), f"_{kind}")
+    return _render_sources(sources, templates_dir, context, target)
+
+
+def _render_sources(sources: dict[str, Path], templates_dir: Path, context: dict, target: Path) -> RenderReport:
     env = _environment(templates_dir)
     report = RenderReport()
-    folder = element_template_dir(pack, kind, templates_dir)
-    if folder.is_dir():
-        _render_dir(env, templates_dir, folder, context, target, report, skip_underscore=False)
-    return report
-
-
-def _render_dir(env: Environment, templates_dir: Path, pack_dir: Path, context: dict, target: Path,
-                report: RenderReport, skip_underscore: bool) -> None:
-    for source in sorted(p for p in pack_dir.rglob("*") if p.is_file()):
-        relative = source.relative_to(pack_dir)
-        if skip_underscore and relative.parts[0].startswith("_"):
-            continue
-        rendered_rel = env.from_string(relative.as_posix()).render(**context)
+    rendered_paths: dict[str, tuple[Path, bool]] = {}
+    for relative, source in sources.items():
+        rendered_rel = env.from_string(relative).render(**context)
         is_template = rendered_rel.endswith(".j2")
         if is_template:
             rendered_rel = rendered_rel[: -len(".j2")]
+        rendered_paths[rendered_rel] = (source, is_template)
+    for rendered_rel, (source, is_template) in rendered_paths.items():
         destination = target / Path(rendered_rel)
         if is_template:
             template_name = source.relative_to(templates_dir).as_posix()
@@ -117,3 +144,4 @@ def _render_dir(env: Environment, templates_dir: Path, pack_dir: Path, context: 
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
         report.written.append(destination)
+    return report

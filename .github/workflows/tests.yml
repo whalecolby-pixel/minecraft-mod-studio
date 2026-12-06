@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
 
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pytest:
     strategy:
@@ -24,11 +29,24 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 
-  # Generates a sample mod with items and blocks, builds it with Gradle, starts the
-  # Minecraft test server and checks over RCON that the content is registered.
-  fabric-mod:
+  # Generates a sample mod with items and blocks for every template pack, builds it,
+  # starts the Minecraft test server and checks over RCON that the content is
+  # registered. Client 1 also starts (virtual display) and must join the server.
+  mod-pack:
+    name: pack (${{ matrix.loader }} ${{ matrix.mc }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mc: "26.1.2", loader: fabric, java: "25" }
+          - { mc: "26.1.2", loader: neoforge, java: "25" }
+          - { mc: "26.1.2", loader: forge, java: "25" }
+          - { mc: "26.1.2", loader: quilt, java: "25" }
+          - { mc: "26.1.1", loader: fabric, java: "25" }
+          - { mc: "1.21.1", loader: fabric, java: "21" }
+          - { mc: "1.21.1", loader: neoforge, java: "21" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,7 +55,25 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: ${{ matrix.java }}
+      - name: Virtual display for the client
+        run: sudo apt-get update && sudo apt-get install -y xvfb mesa-utils libgl1-mesa-dri imagemagick
       - run: pip install -r requirements.txt
-      - name: Build and run the sample mod
-        run: python tools/smoke_mod.py "$RUNNER_TEMP/smoke"
+      - name: Build, run the server and check the content
+        run: python tools/smoke_mod.py "$RUNNER_TEMP/smoke" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }}
+      # Software-rendered client on a virtual display: informative, not required
+      # (GitHub runners have no GPU, so this can be slow or fail for reasons that
+      # do not happen on a real machine).
+      - name: Client 1 joins the server (best effort)
+        continue-on-error: true
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python tools/smoke_mod.py "$RUNNER_TEMP/smoke2" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --client
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: client-${{ matrix.loader }}-${{ matrix.mc }}
+          path: |
+            ${{ runner.temp }}/smoke2/client1.log
+            ${{ runner.temp }}/smoke2/client1-screen.png
+          if-no-files-found: ignore

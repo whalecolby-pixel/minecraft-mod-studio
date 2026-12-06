@@ -1,6 +1,32 @@
 {
-  "_comment": "Bundled defaults per Minecraft version and loader. 'Refresh versions' in the New Project dialog pulls newer loader builds from the web into the user's config folder. Version 1 ships the Fabric 26.1.x pack only; other loaders are added by adding a template pack and an entry here.",
+  "_comment": "Bundled defaults per Minecraft version and loader. 'Refresh versions' in the New Project dialog pulls newer loader builds from the web into the user's config folder. A loader is offered for a Minecraft version when it has an entry here and a template pack (<loader>-modern for 26.1+, <loader>-legacy before).",
   "versions": {
+    "26.1.2": {
+      "loaders": {
+        "fabric": {
+          "gradle": "9.4.0",
+          "loom": "1.15-SNAPSHOT",
+          "loader": "0.20.1",
+          "fabric_api": "0.155.4+26.1.2"
+        },
+        "neoforge": {
+          "gradle": "9.4.0",
+          "moddev": "2.0.149",
+          "neoforge": "26.1.2.130"
+        },
+        "forge": {
+          "gradle": "9.5.0",
+          "forgegradle": "7.0.41",
+          "forge": "26.1.2-64.1.6"
+        },
+        "quilt": {
+          "gradle": "9.4.0",
+          "loom": "1.15-SNAPSHOT",
+          "quilt_loader": "0.31.0-beta.6",
+          "fabric_api": "0.155.4+26.1.2"
+        }
+      }
+    },
     "26.1.1": {
       "loaders": {
         "fabric": {
@@ -8,6 +34,22 @@
           "loom": "1.15-SNAPSHOT",
           "loader": "0.18.4",
           "fabric_api": "0.145.3+26.1.1"
+        }
+      }
+    },
+    "1.21.1": {
+      "loaders": {
+        "fabric": {
+          "gradle": "9.4.0",
+          "loom": "1.15-SNAPSHOT",
+          "loader": "0.18.4",
+          "fabric_api": "0.116.19+1.21.1"
+        },
+        "neoforge": {
+          "gradle": "9.4.0",
+          "moddev": "2.0.149",
+          "neoforge": "21.1.268",
+          "parchment": "2024.11.17"
         }
       }
     }

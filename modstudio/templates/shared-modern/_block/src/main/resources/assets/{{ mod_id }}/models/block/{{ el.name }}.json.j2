@@ -1,0 +1,10 @@
+{% if el.name in custom_models %}
+{{ custom_models[el.name] }}
+{% else %}
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "{{ mod_id }}:block/{{ el.name }}"
+  }
+}
+{% endif %}

@@ -1,0 +1,13 @@
+{% if mixins %}
+{
+  "required": true,
+  "package": "{{ package }}.mixin",
+  "compatibilityLevel": "{{ 'JAVA_25' if unobfuscated else 'JAVA_21' }}",
+  "mixins": {{ mixins | selectattr("side", "equalto", "common") | map(attribute="class_name") | list | tojson }},
+  "client": {{ mixins | selectattr("side", "equalto", "client") | map(attribute="class_name") | list | tojson }},
+  "server": {{ mixins | selectattr("side", "equalto", "server") | map(attribute="class_name") | list | tojson }},
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
+{% endif %}

@@ -1,0 +1,11 @@
+{% set tagged = blocks | selectattr("tool_level", "equalto", "iron") | rejectattr("tool", "equalto", "none") | list %}
+{% if tagged %}
+{
+  "replace": false,
+  "values": [
+{% for b in tagged %}
+    "{{ mod_id }}:{{ b.name }}"{{ "," if not loop.last }}
+{% endfor %}
+  ]
+}
+{% endif %}

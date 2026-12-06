@@ -1,0 +1,10 @@
+{% if el.name in custom_models %}
+{{ custom_models[el.name] }}
+{% else %}
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "{{ mod_id }}:item/{{ el.name }}"
+  }
+}
+{% endif %}

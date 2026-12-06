@@ -1,0 +1,56 @@
+package {{ package }};
+
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+{% if unobfuscated %}
+import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+{% endif %}
+
+// <protected-region id="imports">
+// </protected-region>
+
+/**
+ * Packets from the studio's packet designer. Write what happens when a packet
+ * arrives inside its protected region. Send packets with the helpers below.
+ */
+public final class ModNetwork {
+    private ModNetwork() {
+    }
+
+    public static void register(IEventBus modEventBus) {
+        modEventBus.addListener(ModNetwork::registerPayloads);
+    }
+
+    private static void registerPayloads(RegisterPayloadHandlersEvent event) {
+        PayloadRegistrar registrar = event.registrar("1");
+{% for p in packets %}
+        registrar.{{ "playToServer" if p.direction == "to_server" else "playToClient" }}({{ p.class_name }}.TYPE, {{ p.class_name }}.STREAM_CODEC, (payload, context) -> {
+            Player player = context.player();
+            // <protected-region id="receive-{{ p.name }}">
+            // </protected-region>
+        });
+{% endfor %}
+    }
+{% for p in packets %}
+{% if p.direction == "to_server" %}
+
+    /** Sends {{ p.display_name }} to the server (call on the client). */
+    public static void send({{ p.class_name }} payload) {
+        {{ "ClientPacketDistributor" if unobfuscated else "PacketDistributor" }}.sendToServer(payload);
+    }
+{% else %}
+
+    /** Sends {{ p.display_name }} to one player. */
+    public static void send(ServerPlayer player, {{ p.class_name }} payload) {
+        PacketDistributor.sendToPlayer(player, payload);
+    }
+{% endif %}
+{% endfor %}
+
+    // <protected-region id="members">
+    // </protected-region>
+}

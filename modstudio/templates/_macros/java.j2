@@ -1,0 +1,7 @@
+{# Shared Java snippets for element code. Import with {% import "_macros/java.j2" as java %}. #}
+{% macro block_props(b) -%}
+.strength({{ "%sf" % b.hardness }}, {{ "%sf" % b.resistance }}).sound(SoundType.{{ b.sound | upper }}){% if b.requires_tool %}.requiresCorrectToolForDrops(){% endif %}{% if b.light_level %}.lightLevel(state -> {{ b.light_level }}){% endif %}{% if b.custom_model %}.noOcclusion(){% endif %}
+{%- endmacro %}
+{% macro item_props(i) -%}
+.stacksTo({{ i.stack_size }}).rarity(Rarity.{{ i.rarity | upper }}){% if i.fire_resistant %}.fireResistant(){% endif %}
+{%- endmacro %}

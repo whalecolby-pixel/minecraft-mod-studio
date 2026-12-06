@@ -1,0 +1,19 @@
+{# One entry per sound element; no sounds -> no file. #}
+{% if sounds %}
+{
+{% for s in sounds %}
+  {{ s.name | tojson }}: {
+    "subtitle": {{ ("subtitles." ~ mod_id ~ "." ~ s.name) | tojson }},
+    "sounds": [
+      {
+        "name": {{ (mod_id ~ ":" ~ s.name) | tojson }},
+        "volume": {{ s.volume | float }},
+        "pitch": {{ s.pitch | float }}{% if s.stream %},
+        "stream": true{% endif %}
+
+      }
+    ]
+  }{{ "," if not loop.last }}
+{% endfor %}
+}
+{% endif %}

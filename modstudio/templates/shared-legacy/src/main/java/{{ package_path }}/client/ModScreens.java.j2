@@ -1,0 +1,17 @@
+{% if screens %}
+package {{ package }}.client;
+
+import net.minecraft.client.Minecraft;
+
+/** Opens the studio's screens. Client only: call these from client code. */
+public final class ModScreens {
+    private ModScreens() {
+    }
+{% for s in screens %}
+
+    public static void open{{ s.class_name }}() {
+        Minecraft.getInstance().setScreen(new {{ s.class_name }}());
+    }
+{% endfor %}
+}
+{% endif %}

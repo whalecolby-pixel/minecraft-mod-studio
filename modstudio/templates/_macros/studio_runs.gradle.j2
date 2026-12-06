@@ -1,0 +1,27 @@
+// ---------------------------------------------------------------------------
+// Mod Studio test launcher: two clients with their own usernames and run
+// folders, a server in run/server, and optional JDWP / JetBrains Runtime flags.
+// The studio passes these as -P properties on each run.
+// ---------------------------------------------------------------------------
+def studioProp = { String key, String fallback -> providers.gradleProperty(key).getOrElse(fallback) }
+def studioDebug = studioProp('modstudio.debug', 'false') == 'true'
+def studioJbr = studioProp('modstudio.jbr', 'false') == 'true'
+// When set (host:port), clients skip the title screen and join that server.
+def studioJoin = studioProp('modstudio.join', '')
+def studioClientArgs = { String user ->
+    def args = ['--username', user]
+    if (studioJoin) {
+        args += ['--quickPlayMultiplayer', studioJoin]
+    }
+    return args
+}
+def studioVmArgs = { String port ->
+    def args = []
+    if (studioDebug) {
+        args << "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:${port}".toString()
+    }
+    if (studioJbr) {
+        args << '-XX:+AllowEnhancedClassRedefinition'
+    }
+    return args
+}

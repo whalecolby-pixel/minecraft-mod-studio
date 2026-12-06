@@ -35,6 +35,8 @@ class Settings:
     default_workspace_root: str = str(Path.home() / "ModStudioProjects")
     recent_projects: list[str] = field(default_factory=list)
     curseforge_api_key: str = ""
+    # Optional: lets "Ask Claude" explain crashes (else ANTHROPIC_API_KEY is used).
+    anthropic_api_key: str = ""
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":

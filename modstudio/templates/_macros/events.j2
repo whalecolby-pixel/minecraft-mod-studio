@@ -1,0 +1,38 @@
+{# Shared pieces of the generated ModEvents classes. Import with {% import "_macros/events.j2" as ev with context %}. #}
+{% macro split(e) %}
+                if (level.isClientSide()) {
+{{ e.java_body("client", mod_id, package, 5) }}
+                } else if (player instanceof ServerPlayer serverPlayer) {
+{{ e.java_body("server", mod_id, package, 5) }}
+                }
+{% endmacro %}
+{% macro server_only(e) %}
+            if (player instanceof ServerPlayer serverPlayer) {
+{{ e.java_body("server", mod_id, package, 4) }}
+            }
+{% endmacro %}
+{% macro run_helper() %}
+    /** Runs a command as the player, at the event's position, without chat output. */
+    public static void run(ServerPlayer player, BlockPos pos, String command) {
+        ServerLevel level = (ServerLevel) player.level();
+        MinecraftServer server = level.getServer();
+        CommandSourceStack source = server.createCommandSourceStack()
+                .withEntity(player)
+                .withLevel(level)
+                .withPosition(Vec3.atBottomCenterOf(pos))
+                .withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, command);
+    }
+{% endmacro %}
+{% macro common_imports() %}
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+{% endmacro %}

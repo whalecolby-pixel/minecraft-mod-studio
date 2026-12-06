@@ -1,68 +1,102 @@
 # Minecraft Mod Studio
 
 A cross-platform desktop studio for making Minecraft Java Edition mods: create a mod,
-build it, and test it in two clients and a local server without touching a terminal.
+design its content, build it, and test it in two clients and a local server without
+touching a terminal.
 
-**Version 1 targets Fabric on Minecraft 26.1.x (Java 25).** The template system is
-built so Forge, NeoForge, Quilt and older Minecraft versions can be added later as
-template packs, without changing app code. See [ARCHITECTURE.md](ARCHITECTURE.md).
+**Supported:** Minecraft 26.1.x with Fabric, NeoForge, Forge and Quilt (Java 25), and
+Minecraft 1.21.1 with Fabric and NeoForge (Java 21). Each combination is a template pack;
+more can be added without changing app code. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## What works today
+## What it does
 
-- **Item and block editors**: add items (stack size, rarity, fire resistance) and blocks
-  (hardness, blast resistance, sound, best tool and tier, light level, presets like
-  "Like an ore") with a texture and creative tab. Each one is saved as
-  `elements/<name>.json` and turned into Fabric code, models, loot tables and tags.
-  **Give to Players** hands a stack to everyone on the test server.
+**Make content** (left panel; each one is a JSON file in `elements/`, turned into code for
+the project's loader):
 
-- **New Project wizard**: mod id, name, package, version, Minecraft version and loader.
-  Generates a Gradle project from Jinja2 templates, with its own Gradle wrapper.
-- **Launcher with live consoles**: Build, Client 1 (`Player1`, `run/client1`),
-  Client 2 (`Player2`, `run/client2`) and Server (`run/server`), each in its own tab.
-- **Multiplayer Test Pair**: starts the server, then both clients once it is ready.
-  The clients join the server on their own (turn this off in Settings).
-- **Dev command bar**: sends commands to the test server over RCON, with quick buttons
-  for daylight lock, gamemode and `/reload`.
-- **Hot-reload assets & data**: `processResources`, then `/reload` on the server;
-  press F3+T in the clients for textures and models.
-- **Hot-swap Java**: `compileJava`, then pushes changed classes into every running game
-  over JDWP. With a JetBrains Runtime (JBR) 25 you can also add methods and fields.
-- **Git checkpoints**: Save Checkpoint, Mark Working Build, Revert to Last Checkpoint,
-  Revert to Last Working Build.
+- **Items and blocks**: stack size, rarity, fire resistance; hardness, blast resistance,
+  sound, best tool and tier, light level, presets like "Like an ore". Textures, creative tabs.
+- **Block drops**: itself, another item (amount, Fortune, Silk Touch) or nothing.
+- **3D models**: import a Blockbench `.bbmodel` (or an exported Java model). The studio
+  watches the file and re-imports it whenever you save in Blockbench. **Preview & positions**
+  shows the model in 3D with sliders for how it sits in the inventory, in hand, on the
+  ground and in item frames.
+- **Recipes**: crafting grid, shapeless, furnace, blast furnace, smoker, campfire and
+  stonecutter, written in the right format for 1.21.1 or 26.1.
+- **Sounds**: pick an `.ogg` (or `.wav`/`.mp3` with ffmpeg installed); the studio writes
+  `sounds.json` and subtitles.
+- **Ore generation**: vein size, veins per chunk, heights, dimension.
+- **Events** ("when … then …"): a node graph. Pick a trigger (block broken, block or item
+  used, player joins, mob killed), add checks (chance, sneaking, holding an item, creative)
+  and actions (message, give, sound, effect, lightning, explosion, place block, spawn mob,
+  experience, any command, open a screen). Compiles to Java for each loader.
+- **Screens**: a drag-and-drop designer for panels with labels, boxes and buttons
+  (close, run a command, open another screen).
+- **Packets** (Fabric, NeoForge, Quilt): typed fields, generated payload classes and
+  registration; you write what happens on arrival in a protected region.
+- **Mixins** (Fabric, NeoForge, Quilt): pick a class, method and injection point; the
+  studio writes the mixin class and config.
+- **Try in Game** gives a stack, unlocks a recipe, plays a sound or places an ore vein on
+  the running test server.
+
+**Test it:**
+
+- **Launcher with live consoles**: Build, Client 1 (`Player1`), Client 2 (`Player2`) and
+  Server, each in its own folder under `run/` and its own console tab.
+- **Multiplayer Test Pair**: starts the server, then both clients, which join it on their own.
+- **Dev command bar** over RCON, with quick buttons (daylight lock, gamemode, `/reload`).
+- **Hot-reload assets & data** and **Hot-swap Java** over JDWP (with a JetBrains Runtime
+  you can also add methods and fields).
+- **Mods**: search Modrinth (and CurseForge with an API key), add mods with their
+  dependencies, or drop in jars; tick which of Client 1, Client 2 and the Server load each.
+- **Explain Crash**: reads the latest crash report or console, explains known problems in
+  plain words, and can ask Claude (with an Anthropic API key) for a fuller explanation.
+- **Connect AI**: an MCP server so Claude Desktop or Claude Code can read the project,
+  add items, blocks and recipes, import models, build, read logs and run commands.
+
+**Ship it:**
+
+- **Release**: builds the mod for every Minecraft version and loader you tick, each in its
+  own copy of the project, starts a test server for each to check the mod loads, and
+  collects the jars in `releases/<version>/`.
+- **Git checkpoints**: Save Checkpoint, Mark Working Build, and two kinds of revert.
 - **Protected regions**: your code between `// <protected-region id="...">` markers
   survives when the studio regenerates a file.
-- **Settings**: JDK paths for Java 8 / 17 / 21 / 25 with auto-detection, usernames,
-  debug ports and RCON.
 
 ## Requirements
 
 - Python 3.12+
-- A Java 25 JDK. For full hot-swap use a **JetBrains Runtime 25** build
-  (github.com/JetBrains/JetBrainsRuntime/releases); any JDK 25 works for building and running.
-- Internet access on first build (Gradle, Fabric maven, Minecraft assets).
+- A Java 25 JDK for Minecraft 26.1 (and Java 21 for 1.21.1). For full hot-swap use a
+  **JetBrains Runtime** build (github.com/JetBrains/JetBrainsRuntime/releases).
+- Internet access on first build (Gradle, loader mavens, Minecraft assets).
+- Optional: ffmpeg (to convert sounds), Blockbench (for models).
 
 ## Run it
 
 ```bash
 git clone <this repo> && cd minecraft-mod-studio
+bash run.sh
+```
+
+`run.sh` creates a virtual environment, installs what the app needs (again whenever
+`requirements.txt` changes) and starts it. By hand:
+
+```bash
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m modstudio
 ```
 
-Or just run `./run.sh` from the folder: it sets everything up on first run and starts the app.
-
 On Linux, Qt needs a few system libraries if they are not already installed:
 `sudo apt install libegl1 libxkbcommon0 libfontconfig1` (Debian/Ubuntu).
 
-## First mod in five steps
+## First mod in six steps
 
-1. **Settings → Find installed JDKs** (or set the Java 25 path by hand).
-2. **New Project**, pick Minecraft 26.1.1 / Fabric, tick the EULA box for the test server.
-3. **Build**: the first build downloads Gradle, Loom and Minecraft and takes a few minutes.
-4. **+ Item** or **+ Block** on the left, fill in the form, Save.
-5. **Multiplayer Test Pair**: the server starts, then both clients join it. Find your
-   item in its creative tab, or select it and press **Give to Players**.
+1. **Settings → Find installed JDKs** (or set the Java paths by hand).
+2. **New Project**: pick a Minecraft version and loader, tick the EULA box for the test server.
+3. **Build**: the first build downloads Gradle, the loader and Minecraft and takes a few minutes.
+4. **+ Item** or **+ Block** (or **+ More** for recipes, sounds, events, screens…), fill in, Save.
+5. **Multiplayer Test Pair**: the server starts, then both clients join it. Select your
+   item and press **Try in Game**.
 6. Edit your main class inside a protected region, then **Hot-Swap Java**.
 
 ## Tests
@@ -72,15 +106,18 @@ pip install -r requirements-dev.txt
 QT_QPA_PLATFORM=offscreen python -m pytest
 ```
 
+CI also builds a sample mod with every kind of element for each pack, starts its server
+and checks the content over RCON (`tools/smoke_mod.py`).
+
 ## Version defaults
 
-Bundled defaults live in `modstudio/data/versions.json` (Fabric Loader 0.18.4, Loom
-1.15-SNAPSHOT, Gradle 9.4.0, Fabric API 0.145.3+26.1.1). Use **Refresh versions** in the
-New Project dialog to pull the newest Fabric Loader and Fabric API builds.
+Bundled defaults live in `modstudio/data/versions.json`. Use **Refresh versions** in the
+New Project dialog to pull the newest loader and API builds.
 
-## Roadmap
+## Known limits
 
-Done: Phase 1 (launcher, consoles, hot reload, Git) and the item and block editors.
-Next, per the build plan: more loaders, the Modrinth/CurseForge mod browser, the MCP
-server and crash analyzer, the asset pipeline and 3D preview, the visual designers, and
-the release packager.
+- Forge projects do not support packets and mixins yet (the studio says so instead of
+  generating code that would not build).
+- Event actions run as commands with full permission, at the event's position, as the player.
+- The 3D preview is a guide: it draws cubes with their textures but ignores face rotation
+  and tinting.
