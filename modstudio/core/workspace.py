@@ -8,7 +8,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from modstudio.core import gradle_wrapper
-from modstudio.core.elements import BlockElement, Element, ElementStore, ItemElement, placeholder_png
+from modstudio.core import bbmodel
+from modstudio.core.elements import (
+    BlockElement, Element, ElementStore, ItemElement, RecipeElement, SoundElement, placeholder_png,
+)
 from modstudio.core.generator import RenderReport, pack_name, render_element, render_pack
 from modstudio.core.settings import Settings
 from modstudio.core.versions import get_loader_versions
@@ -70,6 +73,9 @@ def element_context(elements: list[Element]) -> dict:
         "blocks": blocks,
         "mod_tab_elements": [e for e in ordered if e.creative_tab == "mod"],
         "vanilla_tabs": vanilla_tabs,
+        "recipes": [e for e in elements if isinstance(e, RecipeElement)],
+        "sounds": [e for e in elements if isinstance(e, SoundElement)],
+        "custom_models": {},
     }
 
 
@@ -94,6 +100,13 @@ def template_context(project: Project, settings: Settings, elements: list[Elemen
         "description": project.description,
         "settings": settings,
     }
+
+
+def _copy_if_changed(data: bytes, destination: Path) -> Path:
+    if not destination.exists() or destination.read_bytes() != data:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+    return destination
 
 
 class Workspace:
@@ -143,8 +156,16 @@ class Workspace:
 
         Raises ElementError (before writing anything) if an element file is broken.
         """
-        elements = self.element_store.load_all()
+        store = self.element_store
+        elements = store.load_all()
         context = template_context(self.project, settings, elements)
+        models = context["custom_models"]
+        for element in elements:
+            if element.custom_model:
+                model = json.loads(store.model_for(element.name).read_text(encoding="utf-8"))
+                folder = "block" if element.type == "block" else "item"
+                models[element.name] = json.dumps(
+                    bbmodel.resolve_textures(model, self.project.mod_id, folder), indent=2)
         pack = pack_name(self.project.loader, context["unobfuscated"])
         report = render_pack(pack, context, self.root)
         owned: list[Path] = []
@@ -152,21 +173,28 @@ class Workspace:
             element_report = render_element(pack, element.type, {**context, "el": element}, self.root)
             report.extend(element_report)
             owned += element_report.produced
-            texture = self._write_texture(element)
-            owned.append(texture)
+            owned += self._write_assets(element)
         report.removed += self._remove_stale(owned)
         return report
 
-    def _write_texture(self, element: Element) -> Path:
-        folder = "block" if element.type == "block" else "item"
-        destination = (self.root / "src/main/resources/assets" / self.project.mod_id / "textures" / folder
-                       / f"{element.name}.png")
-        source = self.element_store.texture_for(element.name)
+    def _write_assets(self, element: Element) -> list[Path]:
+        """Copy the element's texture(s) or sound into src/main/resources. Returns the files."""
+        store = self.element_store
+        assets = self.root / "src/main/resources/assets" / self.project.mod_id
+        if element.type == "sound":
+            source = store.sound_for(element.name)
+            return [_copy_if_changed(source.read_bytes(), assets / "sounds" / f"{element.name}.ogg")] \
+                if source.exists() else []
+        if element.type not in ("item", "block"):
+            return []
+        folder = assets / "textures" / ("block" if element.type == "block" else "item")
+        source = store.texture_for(element.name)
         data = source.read_bytes() if source.exists() else placeholder_png(element.name, element.type)
-        if not destination.exists() or destination.read_bytes() != data:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(data)
-        return destination
+        written = [_copy_if_changed(data, folder / f"{element.name}.png")]
+        if element.custom_model:
+            for extra in store.extra_textures(element.name):
+                written.append(_copy_if_changed(extra.read_bytes(), folder / extra.name))
+        return written
 
     def _remove_stale(self, owned: list[Path]) -> list[Path]:
         manifest = self.root / GENERATED_MANIFEST
@@ -190,6 +218,20 @@ class Workspace:
     def provision_run_dirs(self, settings: Settings, accept_eula: bool) -> None:
         for rel in RUN_DIRS:
             (self.root / rel / "mods").mkdir(parents=True, exist_ok=True)
+        for rel in ("run/client1", "run/client2"):
+            options = self.root / rel / "options.txt"
+            if not options.exists():
+                # Skip first-launch screens, and keep both test clients running when the other has focus.
+                options.write_text(
+                    "onboardAccessibility:false\n"
+                    "skipMultiplayerWarning:true\n"
+                    "joinedFirstServer:true\n"
+                    "tutorialStep:none\n"
+                    "pauseOnLostFocus:false\n"
+                    "narrator:0\n"
+                    "soundCategory_music:0.0\n",
+                    encoding="utf-8",
+                )
         server = self.root / "run" / "server"
         props = server / "server.properties"
         if not props.exists():

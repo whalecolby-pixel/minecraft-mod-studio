@@ -112,11 +112,16 @@ def test_mcp_server_tools(tmp_path):
         await server.call_tool("save_block", {"name": "ruby_ore", "display_name": "Ruby Ore", "tool_level": "iron"})
         result = await server.call_tool("list_elements", {})
         assert "ruby_ore" in str(result)
+        await server.call_tool("save_recipe", {"name": "ore_smelt", "recipe_type": "smelting",
+                                               "ingredients": ["ruby_ore"], "result": "minecraft:diamond"})
+        with pytest.raises(Exception, match="exactly one ingredient"):
+            await server.call_tool("save_recipe", {"name": "bad", "recipe_type": "smelting", "result": "x"})
         with pytest.raises(Exception, match="inside the project"):
             await server.call_tool("write_file", {"path": "../outside.txt", "content": "x"})
 
     asyncio.run(run())
     assert (root / "elements/ruby_ore.json").exists()
+    assert (root / "src/main/resources/data/demo/recipe/ore_smelt.json").exists()
 
 
 def test_m5_dialogs_open(tmp_path, monkeypatch):

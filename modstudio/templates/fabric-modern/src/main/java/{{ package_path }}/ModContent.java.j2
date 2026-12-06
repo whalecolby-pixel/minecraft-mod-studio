@@ -38,7 +38,9 @@ public final class ModContent {
 
                     .requiresCorrectToolForDrops(){% endif %}{% if b.light_level %}
 
-                    .lightLevel(state -> {{ b.light_level }}){% endif %});
+                    .lightLevel(state -> {{ b.light_level }}){% endif %}{% if b.custom_model %}
+
+                    .noOcclusion(){% endif %});
 {% endfor %}
 {% for i in items %}
     public static final Item {{ i.name | upper }} = registerItem("{{ i.name }}",

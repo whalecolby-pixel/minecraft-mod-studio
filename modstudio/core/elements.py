@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import struct
+import subprocess
 import zlib
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -38,6 +40,29 @@ RARITIES = ("common", "uncommon", "rare", "epic")
 SOUNDS = ("stone", "wood", "gravel", "grass", "metal", "glass", "wool", "sand", "amethyst", "deepslate")
 TOOLS = ("none", "pickaxe", "axe", "shovel", "hoe")
 TOOL_LEVELS = ("any", "stone", "iron", "diamond")
+DROPS = ("self", "item", "nothing")
+RECIPE_TYPES = {
+    "shaped": "Crafting table (shaped)",
+    "shapeless": "Crafting table (shapeless)",
+    "smelting": "Furnace",
+    "blasting": "Blast furnace",
+    "smoking": "Smoker",
+    "campfire_cooking": "Campfire",
+    "stonecutting": "Stonecutter",
+}
+COOKING_TYPES = ("smelting", "blasting", "smoking", "campfire_cooking")
+# Item ids: "ruby" (this mod), "minecraft:diamond", or a tag such as "#minecraft:planks".
+ITEM_ID_RE = re.compile(r"^#?([a-z0-9_.-]+:)?[a-z0-9_./-]+$")
+
+
+def full_id(item: str, mod_id: str) -> str:
+    """'ruby' -> 'mymod:ruby'; ids with a namespace (and tags) are kept."""
+    item = item.strip()
+    tag = item.startswith("#")
+    bare = item[1:] if tag else item
+    if ":" not in bare:
+        bare = f"{mod_id}:{bare}"
+    return ("#" if tag else "") + bare
 
 
 class ElementError(ValueError):
@@ -53,6 +78,8 @@ class Element:
     schema: int = SCHEMA
 
     kind_label = "Element"
+    # Set by the workspace when elements/models/<name>.json exists (not saved in the element file).
+    custom_model = False
 
     def validate(self) -> list[str]:
         problems = []
@@ -75,6 +102,8 @@ class ItemElement(Element):
     stack_size: int = 64
     rarity: str = "common"
     fire_resistant: bool = False
+    # The Blockbench file the custom model was imported from (watched for changes).
+    model_source: str = ""
     type: str = "item"
 
     kind_label = "Item"
@@ -101,6 +130,14 @@ class BlockElement(Element):
     tool_level: str = "any"
     requires_tool: bool = True
     light_level: int = 0
+    # What breaking the block drops: itself, another item, or nothing.
+    drops: str = "self"
+    drop_item: str = ""
+    drop_min: int = 1
+    drop_max: int = 1
+    fortune: bool = False
+    silk_touch: bool = True
+    model_source: str = ""
     type: str = "block"
 
     kind_label = "Block"
@@ -124,10 +161,166 @@ class BlockElement(Element):
             problems.append("A block that needs a tool to drop must name the tool.")
         if not 0 <= int(self.light_level) <= 15:
             problems.append("Light level must be between 0 and 15.")
+        if self.drops not in DROPS:
+            problems.append(f"Drops must be one of {', '.join(DROPS)}.")
+        if self.drops == "item":
+            if not self.drop_item.strip() or self.drop_item.startswith("#") or not ITEM_ID_RE.match(self.drop_item):
+                problems.append("Name the dropped item, e.g. ruby or minecraft:diamond.")
+            if not 0 <= int(self.drop_min) <= int(self.drop_max) <= 64:
+                problems.append("Drop amount must be 0 to 64, with the minimum not above the maximum.")
+        return problems
+
+    def loot_table(self, mod_id: str) -> dict:
+        """The block's loot table (same format on 1.21.1 and 26.1)."""
+        if self.drops == "nothing":
+            return {"type": "minecraft:block", "pools": []}
+        own = {"type": "minecraft:item", "name": f"{mod_id}:{self.name}"}
+        if self.drops == "self":
+            pool = {"rolls": 1, "entries": [own], "conditions": [{"condition": "minecraft:survives_explosion"}]}
+            return {"type": "minecraft:block", "pools": [pool]}
+        functions: list[dict] = []
+        lo, hi = int(self.drop_min), int(self.drop_max)
+        if (lo, hi) != (1, 1):
+            count = float(lo) if lo == hi else {"type": "minecraft:uniform", "min": float(lo), "max": float(hi)}
+            functions.append({"function": "minecraft:set_count", "count": count, "add": False})
+        if self.fortune:
+            functions.append({"function": "minecraft:apply_bonus", "enchantment": "minecraft:fortune",
+                              "formula": "minecraft:ore_drops"})
+        functions.append({"function": "minecraft:explosion_decay"})
+        drop = {"type": "minecraft:item", "name": full_id(self.drop_item, mod_id), "functions": functions}
+        if self.silk_touch:
+            silk = {"condition": "minecraft:match_tool", "predicate": {"predicates": {"minecraft:enchantments": [
+                {"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}]}}}
+            entry = {"type": "minecraft:alternatives", "children": [{**own, "conditions": [silk]}, drop]}
+        else:
+            entry = drop
+        return {"type": "minecraft:block", "pools": [{"rolls": 1, "bonus_rolls": 0, "entries": [entry]}]}
+
+
+@dataclass
+class RecipeElement(Element):
+    """A crafting, cooking or stonecutting recipe. ``display_name`` is only a label in the studio."""
+
+    recipe_type: str = "shaped"
+    # Shaped: up to 3 rows of up to 3 characters; ``key`` maps each character to an item id.
+    pattern: list[str] = field(default_factory=list)
+    key: dict[str, str] = field(default_factory=dict)
+    # Shapeless: 1-9 ingredients. Cooking and stonecutting: exactly one.
+    ingredients: list[str] = field(default_factory=list)
+    result: str = ""
+    count: int = 1
+    experience: float = 0.1
+    cooking_time: int = 200
+    creative_tab: str = "mod"
+    type: str = "recipe"
+
+    kind_label = "Recipe"
+
+    def __post_init__(self):
+        self.type = "recipe"
+        if not self.display_name:
+            self.display_name = default_display_name(self.name)
+
+    def validate(self) -> list[str]:
+        problems = []
+        if not NAME_RE.match(self.name):
+            problems.append("Recipe name must be lowercase letters, digits and _, starting with a letter.")
+        if self.recipe_type not in RECIPE_TYPES:
+            problems.append(f"Unknown recipe type {self.recipe_type!r}.")
+            return problems
+        if not self.result.strip() or self.result.startswith("#") or not ITEM_ID_RE.match(self.result):
+            problems.append("The result must be an item, e.g. ruby_block or minecraft:diamond.")
+        if not 1 <= int(self.count) <= 99:
+            problems.append("Result count must be between 1 and 99.")
+        bad = [i for i in self.used_items() if not ITEM_ID_RE.match(i)]
+        if bad:
+            problems.append("Not an item id: " + ", ".join(bad))
+        if self.recipe_type == "shaped":
+            rows = self.pattern
+            if not rows or len(rows) > 3 or any(not 1 <= len(r) <= 3 for r in rows) or len({len(r) for r in rows}) != 1:
+                problems.append("The pattern needs 1-3 rows, all the same width (1-3 characters).")
+            symbols = {c for r in rows for c in r if c != " "}
+            if not symbols:
+                problems.append("The pattern is empty.")
+            missing = sorted(symbols - set(self.key))
+            if missing:
+                problems.append("No item for pattern letter(s): " + ", ".join(missing))
+            if any(len(k) != 1 or k == " " for k in self.key):
+                problems.append("Pattern keys must be single characters other than space.")
+        elif self.recipe_type == "shapeless":
+            if not 1 <= len(self.ingredients) <= 9:
+                problems.append("A shapeless recipe needs 1 to 9 ingredients.")
+        elif len(self.ingredients) != 1:
+            problems.append("This recipe needs exactly one ingredient.")
+        if self.recipe_type in COOKING_TYPES and not 1 <= int(self.cooking_time) <= 32767:
+            problems.append("Cooking time must be 1 to 32767 ticks (a furnace takes 200).")
+        return problems
+
+    def used_items(self) -> list[str]:
+        if self.recipe_type == "shaped":
+            symbols = {c for r in self.pattern for c in r}
+            return [v for k, v in self.key.items() if k in symbols]
+        return list(self.ingredients)
+
+    def recipe_json(self, mod_id: str, legacy: bool) -> dict:
+        """The recipe file. ``legacy`` (1.21.1) writes ingredients as {"item": ...}/{"tag": ...}."""
+
+        def ing(item: str):
+            item = full_id(item, mod_id)
+            if legacy:
+                return {"tag": item[1:]} if item.startswith("#") else {"item": item}
+            return item
+
+        kind = self.recipe_type
+        result = {"id": full_id(self.result, mod_id), "count": int(self.count)}
+        data: dict = {"type": f"minecraft:{'crafting_' + kind if kind in ('shaped', 'shapeless') else kind}"}
+        if kind == "shaped":
+            symbols = {c for r in self.pattern for c in r}
+            data.update(category="misc", pattern=list(self.pattern),
+                        key={k: ing(v) for k, v in sorted(self.key.items()) if k in symbols}, result=result)
+        elif kind == "shapeless":
+            data.update(category="misc", ingredients=[ing(i) for i in self.ingredients], result=result)
+        elif kind == "stonecutting":
+            data.update(ingredient=ing(self.ingredients[0]), result=result)
+        else:
+            data.update(category="misc", ingredient=ing(self.ingredients[0]), result={"id": result["id"]},
+                        experience=float(self.experience), cookingtime=int(self.cooking_time))
+        return data
+
+
+@dataclass
+class SoundElement(Element):
+    """A sound: elements/sounds/<name>.ogg, played with /playsound <mod>:<name>.
+
+    ``display_name`` is the subtitle shown when subtitles are on.
+    """
+
+    volume: float = 1.0
+    pitch: float = 1.0
+    stream: bool = False
+    type: str = "sound"
+
+    kind_label = "Sound"
+
+    def __post_init__(self):
+        self.type = "sound"
+
+    def validate(self) -> list[str]:
+        problems = []
+        if not NAME_RE.match(self.name):
+            problems.append("Sound name must be lowercase letters, digits and _, starting with a letter.")
+        if not self.display_name.strip():
+            problems.append("A subtitle is required (shown when subtitles are on).")
+        if not 0 < float(self.volume) <= 1:
+            problems.append("Volume must be above 0 and at most 1.")
+        if not 0.5 <= float(self.pitch) <= 2:
+            problems.append("Pitch must be between 0.5 and 2.")
         return problems
 
 
-ELEMENT_TYPES: dict[str, type[Element]] = {"item": ItemElement, "block": BlockElement}
+ELEMENT_TYPES: dict[str, type[Element]] = {
+    "item": ItemElement, "block": BlockElement, "recipe": RecipeElement, "sound": SoundElement,
+}
 
 
 def from_json(data: dict) -> Element:
@@ -155,11 +348,32 @@ class ElementStore:
     def textures_dir(self) -> Path:
         return self.dir / "textures"
 
+    @property
+    def models_dir(self) -> Path:
+        return self.dir / "models"
+
+    @property
+    def sounds_dir(self) -> Path:
+        return self.dir / "sounds"
+
     def path_for(self, name: str) -> Path:
         return self.dir / f"{name}.json"
 
     def texture_for(self, name: str) -> Path:
         return self.textures_dir / f"{name}.png"
+
+    def model_for(self, name: str) -> Path:
+        return self.models_dir / f"{name}.json"
+
+    def sound_for(self, name: str) -> Path:
+        return self.sounds_dir / f"{name}.ogg"
+
+    def extra_textures(self, name: str) -> list[Path]:
+        """Second and later textures of an imported model: <name>_1.png, <name>_2.png, ..."""
+        if not self.textures_dir.is_dir():
+            return []
+        pattern = re.compile(re.escape(name) + r"_\d+\.png$")
+        return sorted(p for p in self.textures_dir.iterdir() if pattern.match(p.name))
 
     def load_all(self) -> list[Element]:
         """Every valid element, sorted by name. Broken files raise ElementError naming the file."""
@@ -174,18 +388,25 @@ class ElementStore:
             problems = element.validate()
             if problems:
                 raise ElementError(f"{path.name}: " + " ".join(problems))
+            element.custom_model = element.type in ("item", "block") and self.model_for(element.name).exists()
             result.append(element)
         return result
 
     def load(self, name: str) -> Element:
-        return from_json(json.loads(self.path_for(name).read_text(encoding="utf-8")))
+        element = from_json(json.loads(self.path_for(name).read_text(encoding="utf-8")))
+        element.custom_model = self.model_for(name).exists()
+        return element
 
-    def save(self, element: Element, texture_source: Path | None = None, old_name: str | None = None) -> None:
+    def save(self, element: Element, texture_source: Path | None = None, old_name: str | None = None,
+             sound_source: Path | None = None) -> None:
         problems = element.validate()
         if problems:
             raise ElementError("\n".join(problems))
         if old_name != element.name and self.path_for(element.name).exists():
             raise ElementError(f"An element named {element.name!r} already exists.")
+        if element.type == "sound" and sound_source is None and not (
+                self.sound_for(old_name or element.name).exists()):
+            raise ElementError("Choose a sound file (.ogg, or .wav/.mp3 if ffmpeg is installed).")
         self.dir.mkdir(parents=True, exist_ok=True)
         if texture_source is not None:
             data = Path(texture_source).read_bytes()
@@ -193,18 +414,60 @@ class ElementStore:
                 raise ElementError("The texture must be a PNG image.")
             self.textures_dir.mkdir(parents=True, exist_ok=True)
             self.texture_for(element.name).write_bytes(data)
+        if sound_source is not None:
+            self.sounds_dir.mkdir(parents=True, exist_ok=True)
+            convert_to_ogg(Path(sound_source), self.sound_for(element.name))
         if old_name and old_name != element.name:
-            old_texture = self.texture_for(old_name)
-            if old_texture.exists() and texture_source is None:
-                self.textures_dir.mkdir(parents=True, exist_ok=True)
-                old_texture.replace(self.texture_for(element.name))
+            moves = [(self.model_for(old_name), self.model_for(element.name))]
+            if texture_source is None:
+                moves.append((self.texture_for(old_name), self.texture_for(element.name)))
+            if sound_source is None:
+                moves.append((self.sound_for(old_name), self.sound_for(element.name)))
+            for extra in self.extra_textures(old_name):
+                suffix = extra.name[len(old_name):]
+                moves.append((extra, self.textures_dir / f"{element.name}{suffix}"))
+            for source, target in moves:
+                if source.exists():
+                    if source == self.model_for(old_name):
+                        text = source.read_text(encoding="utf-8").replace(
+                            '"{TEX}' + old_name, '"{TEX}' + element.name)
+                        target.write_text(text, encoding="utf-8")
+                        source.unlink()
+                    else:
+                        source.replace(target)
             self.delete(old_name)
         self.path_for(element.name).write_text(json.dumps(element.to_json(), indent=2) + "\n", encoding="utf-8")
 
-    def delete(self, name: str) -> None:
-        for path in (self.path_for(name), self.texture_for(name)):
+    def remove_model(self, name: str) -> None:
+        for path in [self.model_for(name), *self.extra_textures(name)]:
             if path.exists():
                 path.unlink()
+
+    def delete(self, name: str) -> None:
+        self.remove_model(name)
+        for path in (self.path_for(name), self.texture_for(name), self.sound_for(name)):
+            if path.exists():
+                path.unlink()
+
+
+# ------------------------------------------------------------------- sounds
+OGG_MAGIC = b"OggS"
+
+
+def convert_to_ogg(source: Path, target: Path) -> None:
+    """Copy an .ogg, or convert any other audio file with ffmpeg (mono, so it plays at a position)."""
+    data = source.read_bytes()
+    if data.startswith(OGG_MAGIC):
+        target.write_bytes(data)
+        return
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise ElementError(f"{source.name} is not an .ogg file. Install ffmpeg to convert it automatically "
+                           "(https://ffmpeg.org/download.html), or convert it to .ogg yourself.")
+    proc = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(source), "-vn", "-ac", "1",
+                           "-c:a", "libvorbis", "-q:a", "5", str(target)], capture_output=True, text=True)
+    if proc.returncode != 0 or not target.exists():
+        raise ElementError(f"ffmpeg could not convert {source.name}: {proc.stderr.strip()[-400:]}")
 
 
 # ------------------------------------------------------- placeholder texture

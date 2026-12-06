@@ -21,7 +21,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from modstudio.core import launcher  # noqa: E402
-from modstudio.core.elements import BlockElement, ItemElement  # noqa: E402
+import base64  # noqa: E402
+import json  # noqa: E402
+
+from modstudio.core import bbmodel  # noqa: E402
+from modstudio.core.elements import BlockElement, ItemElement, RecipeElement, placeholder_png  # noqa: E402
 from modstudio.core.rcon import RconClient  # noqa: E402
 from modstudio.core.settings import Settings  # noqa: E402
 from modstudio.core.workspace import Project, Workspace  # noqa: E402
@@ -39,7 +43,29 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
     store.save(ItemElement("ruby_dust", "Ruby Dust", stack_size=16))
     store.save(BlockElement("ruby_block", "Block of Ruby", tool_level="iron", light_level=7))
     store.save(BlockElement("soft_dirt", "Soft Dirt", tool="shovel", requires_tool=False, sound="gravel",
-                            creative_tab="natural_blocks"))
+                            creative_tab="natural_blocks", drops="item", drop_item="ruby_dust", drop_min=1,
+                            drop_max=3, fortune=True))
+    store.save(BlockElement("ruby_lamp", "Ruby Lamp", light_level=15, requires_tool=False, tool="none",
+                            drops="nothing"))
+    bbmodel_path = target.parent / f"{target.name}-lamp.bbmodel"
+    png = "data:image/png;base64," + base64.b64encode(placeholder_png("lamp", "block")).decode()
+    bbmodel_path.write_text(json.dumps({
+        "resolution": {"width": 16, "height": 16},
+        "textures": [{"name": "lamp", "source": png}],
+        "elements": [{"from": [3, 0, 3], "to": [13, 12, 13], "rotation": [0, 22.5, 0], "origin": [8, 8, 8],
+                      "faces": {f: {"uv": [0, 0, 16, 16], "texture": 0} for f in bbmodel.FACES}}],
+    }), encoding="utf-8")
+    bbmodel.import_model(bbmodel_path, "ruby_lamp", store.dir)
+    store.save(RecipeElement("ruby_block_from_rubies", "", pattern=["RRR", "RRR", "RRR"], key={"R": "ruby"},
+                             result="ruby_block"))
+    store.save(RecipeElement("rubies_from_block", "", recipe_type="shapeless", ingredients=["ruby_block"],
+                             result="ruby", count=9))
+    store.save(RecipeElement("ruby_from_dust", "", recipe_type="smelting", ingredients=["ruby_dust"],
+                             result="ruby", experience=0.7))
+    store.save(RecipeElement("lamp_from_planks", "", recipe_type="shaped", pattern=["P", "R"],
+                             key={"P": "#minecraft:planks", "R": "ruby"}, result="ruby_lamp"))
+    store.save(RecipeElement("dust_cutting", "", recipe_type="stonecutting", ingredients=["ruby_block"],
+                             result="ruby_dust", count=4))
     ws.regenerate(settings)
 
     build = launcher.gradle_command(target, ["build"], settings, debug=False)
@@ -80,6 +106,9 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
         "setblock 1 -50 0 smoke_mod:soft_dirt": "Changed the block",
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby",count:1}}': "Summoned",
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_dust",count:1}}': "Summoned",
+        "setblock 2 -50 0 smoke_mod:ruby_lamp": "Changed the block",
+        "loot spawn 0 -45 0 loot smoke_mod:blocks/ruby_block": "Dropped",
+        "loot spawn 0 -45 0 mine 1 -50 0 minecraft:diamond_shovel": "Dropped",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:
@@ -88,6 +117,12 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
             ok = expected in reply if expected else True
             failed += not ok
             print(f"[smoke] /{command} -> {reply!r} {'OK' if ok else 'FAILED'}", flush=True)
+    # Recipes and loot tables are only checked when the server loads them: look for their errors.
+    problems = [line for line in lines if "smoke_mod" in line and ("ERROR" in line or "Couldn't" in line
+                                                                    or "Failed to" in line or "error" in line)]
+    for line in problems:
+        print(f"[smoke] data error: {line.rstrip()}", flush=True)
+    failed += len(problems)
     client_ok = True
     if client:
         client_ok = run_client(target, settings, joined)
@@ -112,7 +147,12 @@ def run_client(target: Path, settings: Settings, joined: threading.Event) -> boo
     ok = joined.wait(CLIENT_TIMEOUT)
     print(f"[smoke] Client 1 joined the server: {'OK' if ok else 'FAILED'}", flush=True)
     if not ok and os.environ.get("DISPLAY"):
-        subprocess.call(["import", "-window", "root", str(target / "client1-screen.png")])
+        shot = target / "client1-screen.png"
+        subprocess.call(["import", "-window", "root", str(shot)])
+        small = subprocess.run(["convert", str(shot), "-resize", "480x270", "png:-"], capture_output=True)
+        if small.returncode == 0:
+            import base64
+            print("[smoke] screenshot (base64 png):", base64.b64encode(small.stdout).decode(), flush=True)
     client.terminate()
     try:
         client.wait(60)

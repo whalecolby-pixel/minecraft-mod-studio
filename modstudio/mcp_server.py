@@ -17,8 +17,11 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from modstudio.core import crash, jdk, launcher
-from modstudio.core.elements import CREATIVE_TABS, ElementError, RARITIES, SOUNDS, TOOL_LEVELS, TOOLS, BlockElement, ItemElement
+from modstudio.core import bbmodel, crash, jdk, launcher
+from modstudio.core.elements import (
+    CREATIVE_TABS, RARITIES, RECIPE_TYPES, SOUNDS, TOOL_LEVELS, TOOLS, BlockElement, ElementError, ItemElement,
+    RecipeElement,
+)
 from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
 from modstudio.core.versions import LOADER_LABELS, get_loader_versions
@@ -55,6 +58,15 @@ def create_server(project_root: Path) -> MCPServer:
         report = workspace.regenerate(settings)
         return f"Regenerated: {len(report.written)} written, {len(report.unchanged)} unchanged, {len(report.removed)} removed."
 
+    def _existing(name: str):
+        store = workspace.element_store
+        if not store.path_for(name).exists():
+            return None
+        try:
+            return store.load(name)
+        except (ElementError, ValueError, TypeError):
+            return None
+
     def _save(element) -> None:
         store = workspace.element_store
         try:
@@ -82,22 +94,55 @@ def create_server(project_root: Path) -> MCPServer:
     def save_item(name: str, display_name: str, creative_tab: str = "mod", stack_size: int = 64,
                   rarity: str = "common", fire_resistant: bool = False) -> str:
         element = ItemElement(name, display_name, creative_tab, stack_size=stack_size, rarity=rarity,
-                              fire_resistant=fire_resistant)
+                              fire_resistant=fire_resistant, model_source=getattr(_existing(name), "model_source", ""))
         _save(element)
         return f"Saved item {workspace.project.mod_id}:{name}. {regenerate()} New items need a game restart."
 
     @server.tool(description=(
-        "Create or update a simple cube block (with its block item) and regenerate the mod's code. "
+        "Create or update a block (with its block item) and regenerate the mod's code. drops: self, item (drop_item with drop_min-drop_max, optional fortune and silk_touch) or nothing. "
         f"sound: {', '.join(SOUNDS)}. tool: {', '.join(TOOLS)}. tool_level: {', '.join(TOOL_LEVELS)}. "
         f"creative_tab: {', '.join(CREATIVE_TABS)}. Stone is hardness 1.5, resistance 6. light_level 0-15."))
     def save_block(name: str, display_name: str, creative_tab: str = "mod", hardness: float = 1.5,
                    resistance: float = 6.0, sound: str = "stone", tool: str = "pickaxe", tool_level: str = "any",
-                   requires_tool: bool = True, light_level: int = 0) -> str:
+                   requires_tool: bool = True, light_level: int = 0, drops: str = "self", drop_item: str = "",
+                   drop_min: int = 1, drop_max: int = 1, fortune: bool = False, silk_touch: bool = True) -> str:
+        old = _existing(name)
         element = BlockElement(name, display_name, creative_tab, hardness=hardness, resistance=resistance,
                                sound=sound, tool=tool, tool_level=tool_level, requires_tool=requires_tool,
-                               light_level=light_level)
+                               light_level=light_level, drops=drops, drop_item=drop_item, drop_min=drop_min,
+                               drop_max=drop_max, fortune=fortune, silk_touch=silk_touch,
+                               model_source=getattr(old, "model_source", ""))
         _save(element)
         return f"Saved block {workspace.project.mod_id}:{name}. {regenerate()} New blocks need a game restart."
+
+    @server.tool(description=(
+        "Create or update a recipe and regenerate. recipe_type: " + ", ".join(RECIPE_TYPES) + ". "
+        "Item ids: 'ruby' (this mod), 'minecraft:diamond', or tags like '#minecraft:planks'. "
+        "shaped: pattern (1-3 equal-width rows) plus key (letter -> item). shapeless: 1-9 ingredients. "
+        "Cooking types and stonecutting: exactly one ingredient; cooking_time in ticks (furnace 200)."))
+    def save_recipe(name: str, recipe_type: str, result: str, count: int = 1, pattern: list[str] | None = None,
+                    key: dict[str, str] | None = None, ingredients: list[str] | None = None,
+                    experience: float = 0.1, cooking_time: int = 200) -> str:
+        element = RecipeElement(name, "", recipe_type=recipe_type, pattern=pattern or [], key=key or {},
+                                ingredients=ingredients or [], result=result, count=count, experience=experience,
+                                cooking_time=cooking_time)
+        _save(element)
+        return f"Saved recipe {workspace.project.mod_id}:{name}. {regenerate()} Run /reload on a running server."
+
+    @server.tool(description=(
+        "Give an item or block a custom 3D shape from a Blockbench .bbmodel (embedded textures) or an exported "
+        "Java model .json, given as an absolute path, and regenerate."))
+    def import_model(name: str, model_path: str) -> str:
+        element = _existing(name)
+        if element is None or element.type not in ("item", "block"):
+            raise ToolError(f"No item or block named {name!r}.")
+        try:
+            bbmodel.import_model(Path(model_path), name, workspace.element_store.dir)
+        except bbmodel.ModelImportError as exc:
+            raise ToolError(str(exc)) from exc
+        element.model_source = str(Path(model_path).resolve())
+        _save(element)
+        return f"Imported the model for {name}. {regenerate()}"
 
     @server.tool()
     def delete_element(name: str) -> str:
