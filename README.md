@@ -7,13 +7,20 @@ build it, and test it in two clients and a local server without touching a termi
 built so Forge, NeoForge, Quilt and older Minecraft versions can be added later as
 template packs, without changing app code. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## What works today (Phase 1)
+## What works today
+
+- **Item and block editors**: add items (stack size, rarity, fire resistance) and blocks
+  (hardness, blast resistance, sound, best tool and tier, light level, presets like
+  "Like an ore") with a texture and creative tab. Each one is saved as
+  `elements/<name>.json` and turned into Fabric code, models, loot tables and tags.
+  **Give to Players** hands a stack to everyone on the test server.
 
 - **New Project wizard**: mod id, name, package, version, Minecraft version and loader.
   Generates a Gradle project from Jinja2 templates, with its own Gradle wrapper.
 - **Launcher with live consoles**: Build, Client 1 (`Player1`, `run/client1`),
   Client 2 (`Player2`, `run/client2`) and Server (`run/server`), each in its own tab.
 - **Multiplayer Test Pair**: starts the server, then both clients once it is ready.
+  The clients join the server on their own (turn this off in Settings).
 - **Dev command bar**: sends commands to the test server over RCON, with quick buttons
   for daylight lock, gamemode and `/reload`.
 - **Hot-reload assets & data**: `processResources`, then `/reload` on the server;
@@ -53,8 +60,10 @@ On Linux, Qt needs a few system libraries if they are not already installed:
 1. **Settings → Find installed JDKs** (or set the Java 25 path by hand).
 2. **New Project**, pick Minecraft 26.1.1 / Fabric, tick the EULA box for the test server.
 3. **Build**: the first build downloads Gradle, Loom and Minecraft and takes a few minutes.
-4. **Multiplayer Test Pair**, then in each client: Multiplayer → Direct Connection → `localhost`.
-5. Edit your main class inside a protected region, then **Hot-Swap Java**.
+4. **+ Item** or **+ Block** on the left, fill in the form, Save.
+5. **Multiplayer Test Pair**: the server starts, then both clients join it. Find your
+   item in its creative tab, or select it and press **Give to Players**.
+6. Edit your main class inside a protected region, then **Hot-Swap Java**.
 
 ## Tests
 
@@ -71,7 +80,7 @@ New Project dialog to pull the newest Fabric Loader and Fabric API builds.
 
 ## Roadmap
 
-Phase 1 is this repo's first commit. Next, per the build plan: item and block forms
-stored as element JSON, then more loaders, the Modrinth/CurseForge mod browser, the MCP
+Done: Phase 1 (launcher, consoles, hot reload, Git) and the item and block editors.
+Next, per the build plan: more loaders, the Modrinth/CurseForge mod browser, the MCP
 server and crash analyzer, the asset pipeline and 3D preview, the visual designers, and
 the release packager.

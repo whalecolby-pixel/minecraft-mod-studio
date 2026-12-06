@@ -1,3 +1,9 @@
 {
-  "modmenu.nameTranslation.{{ mod_id }}": {{ mod_name | tojson }}
+{% set entries = [("modmenu.nameTranslation." ~ mod_id, mod_name)] %}
+{% if mod_tab_elements %}{% set _ = entries.append(("itemGroup." ~ mod_id, mod_name)) %}{% endif %}
+{% for b in blocks %}{% set _ = entries.append(("block." ~ mod_id ~ "." ~ b.name, b.display_name)) %}{% endfor %}
+{% for i in items %}{% set _ = entries.append(("item." ~ mod_id ~ "." ~ i.name, i.display_name)) %}{% endfor %}
+{% for key, value in entries %}
+  {{ key | tojson }}: {{ value | tojson }}{{ "," if not loop.last }}
+{% endfor %}
 }

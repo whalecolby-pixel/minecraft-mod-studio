@@ -25,6 +25,9 @@ class Settings:
     client1_debug_port: int = 5005
     client2_debug_port: int = 5006
     server_debug_port: int = 5007
+    # Clients join the test server on their own when it is running (or starting).
+    auto_join_server: bool = True
+    server_port: int = 25565
     # RCON for the dev command bar.
     rcon_port: int = 25575
     rcon_password: str = field(default_factory=lambda: secrets.token_urlsafe(12))

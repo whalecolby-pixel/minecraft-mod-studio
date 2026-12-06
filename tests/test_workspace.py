@@ -59,7 +59,7 @@ def test_create_fabric_workspace(tmp_path, fake_wrapper_jar):
 
     reopened = Workspace.open(root)
     assert reopened.project.mod_id == "ruby_tools"
-    assert ws.list_elements() == []
+    assert ws.element_store.load_all() == []
 
 
 def test_eula_not_written_without_consent(tmp_path, fake_wrapper_jar):

@@ -72,6 +72,9 @@ class SettingsDialog(QDialog):
         test_form.addRow("Server debug port", self.port_server)
         test_form.addRow("RCON port", self.rcon_port)
         test_form.addRow("RCON password", self.rcon_password)
+        self.auto_join = QCheckBox("Clients join the test server on their own when it is running")
+        self.auto_join.setChecked(settings.auto_join_server)
+        test_form.addRow("", self.auto_join)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save)
@@ -140,5 +143,6 @@ class SettingsDialog(QDialog):
         s.server_debug_port = self.port_server.value()
         s.rcon_port = self.rcon_port.value()
         s.rcon_password = self.rcon_password.text()
+        s.auto_join_server = self.auto_join.isChecked()
         s.save()
         self.accept()

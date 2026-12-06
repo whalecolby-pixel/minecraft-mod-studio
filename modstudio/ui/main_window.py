@@ -16,12 +16,14 @@ from PySide6.QtWidgets import (
 from modstudio import __version__
 from modstudio.core import gradle_wrapper, jdk, jdwp, launcher
 from modstudio.core.git_snapshots import Snapshots
+from modstudio.core.elements import CREATIVE_TABS, Element, ElementError
 from modstudio.core.launcher import CLIENT1, CLIENT2, GAME_INSTANCES, INSTANCES, SERVER
 from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
 from modstudio.core.versions import LOADER_LABELS, get_loader_versions
 from modstudio.core.workspace import PROJECT_FILE, Workspace
 from modstudio.ui.console_tabs import ConsoleTabs
+from modstudio.ui.element_dialog import ElementDialog
 from modstudio.ui.new_project_dialog import NewProjectDialog
 from modstudio.ui.process_manager import ProcessManager
 from modstudio.ui.settings_dialog import SettingsDialog
@@ -89,10 +91,29 @@ class MainWindow(QMainWindow):
         self.project_label.setWordWrap(True)
         self.project_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.history = QListWidget()
+
+        # Elements: the mod's items and blocks
+        self.elements_list = QListWidget()
+        self.elements_list.itemDoubleClicked.connect(lambda _item: self.edit_element())
+        self.elements_list.currentItemChanged.connect(lambda *_: self._update_enabled())
+        self.btn_add_item = self._button("+ Item", lambda: self.add_element("item"))
+        self.btn_add_block = self._button("+ Block", lambda: self.add_element("block"))
+        self.btn_edit_element = self._button("Edit", self.edit_element)
+        self.btn_delete_element = self._button("Delete", self.delete_element)
+        self.btn_give = self._button("Give to Players", self.give_element)
+        self.btn_give.setToolTip("Gives a stack to everyone on the test server (needs the server running).")
+        element_buttons = QHBoxLayout()
+        for widget in (self.btn_add_item, self.btn_add_block, self.btn_edit_element, self.btn_delete_element):
+            element_buttons.addWidget(widget)
+
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(QLabel("<b>Project</b>"))
         left_layout.addWidget(self.project_label)
+        left_layout.addWidget(QLabel("<b>Items and blocks</b>"))
+        left_layout.addWidget(self.elements_list, 2)
+        left_layout.addLayout(element_buttons)
+        left_layout.addWidget(self.btn_give)
         left_layout.addWidget(QLabel("<b>Checkpoints</b>"))
         left_layout.addWidget(self.history, 1)
 
@@ -143,7 +164,7 @@ class MainWindow(QMainWindow):
         splitter.addWidget(left)
         splitter.addWidget(center)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([260, 1020])
+        splitter.setSizes([300, 980])
         self.setCentralWidget(splitter)
 
     def _button(self, text: str, slot, primary: bool = False) -> QPushButton:
@@ -157,8 +178,12 @@ class MainWindow(QMainWindow):
         has = self.workspace is not None
         for widget in (self.btn_build, self.btn_client1, self.btn_client2, self.btn_server, self.btn_pair,
                        self.btn_reload, self.btn_swap, self.btn_checkpoint, self.btn_mark, self.btn_revert,
-                       self.btn_revert_working, self.command_input, self.act_regenerate, self.act_folder):
+                       self.btn_revert_working, self.command_input, self.act_regenerate, self.act_folder,
+                       self.btn_add_item, self.btn_add_block):
             widget.setEnabled(has)
+        selected = has and self.elements_list.currentItem() is not None
+        for widget in (self.btn_edit_element, self.btn_delete_element, self.btn_give):
+            widget.setEnabled(selected)
 
     # =============================================================== projects
     def new_project(self) -> None:
@@ -215,16 +240,88 @@ class MainWindow(QMainWindow):
         )
         self.setWindowTitle(f"{p.name} · Minecraft Mod Studio {__version__}")
         self._refresh_history()
+        self._refresh_elements()
         self._update_enabled()
 
-    def regenerate(self) -> None:
+    def regenerate(self, quiet: bool = False) -> bool:
         if not self.workspace:
-            return
-        report = self.workspace.regenerate(self.settings)
+            return False
+        try:
+            report = self.workspace.regenerate(self.settings)
+        except ElementError as exc:
+            QMessageBox.warning(self, "Broken element file", f"Nothing was regenerated.\n\n{exc}")
+            return False
         if not (self.workspace.root / "gradle" / "wrapper" / "gradle-wrapper.jar").exists():
             self._install_wrapper(self.workspace)
-        self.consoles.append("build", f"[studio] Regenerated {len(report.written)} file(s); "
-                                      f"{len(report.unchanged)} unchanged. Protected regions were kept.\n")
+        if not quiet:
+            self.consoles.append("build", f"[studio] Regenerated {len(report.written)} file(s); "
+                                          f"{len(report.unchanged)} unchanged. Protected regions were kept.\n")
+        return True
+
+    # ============================================================ elements
+    def _refresh_elements(self, select: str | None = None) -> None:
+        self.elements_list.clear()
+        if not self.workspace:
+            return
+        try:
+            elements = self.workspace.element_store.load_all()
+        except ElementError as exc:
+            self.consoles.append("build", f"[studio] {exc}\n")
+            elements = []
+        for element in elements:
+            tab = CREATIVE_TABS.get(element.creative_tab, element.creative_tab)
+            item = QListWidgetItem(f"{'■' if element.type == 'block' else '◆'}  {element.display_name}")
+            item.setToolTip(f"{element.type}: {self.workspace.project.mod_id}:{element.name}\nCreative tab: {tab}")
+            item.setData(Qt.UserRole, element)
+            self.elements_list.addItem(item)
+            if element.name == select:
+                self.elements_list.setCurrentItem(item)
+        self._update_enabled()
+
+    def _selected_element(self) -> Element | None:
+        item = self.elements_list.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def add_element(self, kind: str) -> None:
+        if self.workspace:
+            self._open_element_dialog(kind, None)
+
+    def edit_element(self) -> None:
+        element = self._selected_element()
+        if self.workspace and element:
+            self._open_element_dialog(element.type, element)
+
+    def _open_element_dialog(self, kind: str, element: Element | None) -> None:
+        assert self.workspace
+        dialog = ElementDialog(self.workspace.element_store, kind, element, self)
+        if dialog.exec() != ElementDialog.Accepted:
+            return
+        saved = dialog.element()
+        if self.regenerate(quiet=True):
+            verb = "Updated" if element else "Added"
+            self.consoles.append("build", f"[studio] {verb} {saved.type} {self.workspace.project.mod_id}:{saved.name}. "
+                                          "Stop the game and launch it again to see it (new items and blocks need a restart).\n")
+            self.consoles.show_instance("build")
+        self._refresh_elements(select=saved.name)
+
+    def delete_element(self) -> None:
+        element = self._selected_element()
+        if not (self.workspace and element):
+            return
+        if not self._confirm("Delete", f"Delete {element.display_name} ({element.name})? "
+                                       "Save Checkpoint first if you may want it back."):
+            return
+        self.workspace.element_store.delete(element.name)
+        if self.regenerate(quiet=True):
+            self.consoles.append("build", f"[studio] Deleted {element.type} {element.name}.\n")
+        self._refresh_elements()
+
+    def give_element(self) -> None:
+        element = self._selected_element()
+        if not (self.workspace and element):
+            return
+        count = 64 if element.type == "block" else getattr(element, "stack_size", 64)
+        self.send_commands([f"give @a {self.workspace.project.mod_id}:{element.name} {count}"])
 
     def open_folder(self) -> None:
         if self.workspace:
@@ -284,7 +381,10 @@ class MainWindow(QMainWindow):
         home, jbr = java
         if not self.processes.running_keys():
             self._last_swap = time.time()
-        argv = launcher.gradle_command(self.workspace.root, [instance.task], self.settings, debug=True, jbr=jbr)
+        join = ""
+        if instance in (CLIENT1, CLIENT2) and self.settings.auto_join_server and self.processes.is_running(SERVER.key):
+            join = launcher.join_address(self.settings)
+        argv = launcher.gradle_command(self.workspace.root, [instance.task], self.settings, debug=True, jbr=jbr, join=join)
         self.consoles.show_instance(instance.key)
         self.processes.start(instance.key, argv, self.workspace.root, home)
 
@@ -304,7 +404,10 @@ class MainWindow(QMainWindow):
         for client in (CLIENT1, CLIENT2):
             if not self.processes.is_running(client.key):
                 self.launch(client)
-        self.consoles.append("server", "[studio] In each client: Multiplayer > Direct Connection > localhost\n")
+        if self.settings.auto_join_server:
+            self.consoles.append("server", "[studio] Both clients will join the server on their own.\n")
+        else:
+            self.consoles.append("server", "[studio] In each client: Multiplayer > Direct Connection > localhost\n")
 
     def _server_eula_ok(self) -> bool:
         assert self.workspace
