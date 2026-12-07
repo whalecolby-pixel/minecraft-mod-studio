@@ -59,7 +59,7 @@ def test_dimension_files_and_travel():
     go = files["data/mymod/function/go/sky.mcfunction"]
     assert "execute in mymod:sky run spreadplayers 0 0 0 96 false @s\n" in go
     # No dry land nearby: drop in from above with slow falling.
-    assert "execute at @s unless dimension mymod:sky in mymod:sky run tp @s 0 200 0" in go
+    assert "execute at @s[type=minecraft:player] unless dimension mymod:sky in mymod:sky run tp @s 0 200 0" in go
     old = DimensionElement("hot", "Hot", terrain="nether", biomes=["a", "minecraft:crimson_forest"])
     files = old.data_files("mymod", "1.20.1")
     assert files["data/mymod/dimension/hot.json"]["generator"]["biome_source"]["type"] == "minecraft:checkerboard"

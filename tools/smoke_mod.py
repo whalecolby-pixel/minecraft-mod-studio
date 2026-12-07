@@ -301,17 +301,21 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "summon minecraft:armor_stand 0 -45 0 {Tags:[\"nether_traveller\"],NoGravity:1b}": "Summoned",
         "execute as @e[tag=traveller] run function smoke_mod:go/crystal_world": "",
         "execute as @e[tag=nether_traveller] run function smoke_mod:go/ember_world": "",
+        # Mobs moved to another dimension arrive a moment later.
+        "#wait": "",
         "execute in smoke_mod:crystal_world if entity @e[tag=traveller,x=0,y=0,z=0,distance=..500]": "Test passed",
         "execute in smoke_mod:ember_world if entity @e[tag=nether_traveller,x=0,y=0,z=0,distance=..500]":
             "Test passed",
         # Where they ended up (printed to help when the checks above fail).
         "data get entity @e[tag=traveller,limit=1] Pos": "",
         "data get entity @e[tag=nether_traveller,limit=1] Pos": "",
-        "execute in smoke_mod:crystal_world run spreadplayers 0 0 0 48 false @e[tag=traveller]": "",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:
         for command, expected in checks.items():
+            if command == "#wait":
+                time.sleep(3)
+                continue
             reply = rcon.command(command)
             ok = expected in reply if expected else True
             failed += not ok

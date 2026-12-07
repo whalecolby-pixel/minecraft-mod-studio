@@ -289,8 +289,11 @@ def go_to_commands(dimension: str, mod_id: str, terrain: str = "normal") -> list
     height = f"under {under} " if under else ""
     commands = [f"execute in {full} run spreadplayers 0 0 0 {spread} {height}false @s"]
     if fallback:
-        commands += [f"execute at @s unless dimension {full} run effect give @s minecraft:slow_falling 30 0 true",
-                     f"execute at @s unless dimension {full} in {full} run tp @s 0 {fallback} 0"]
+        # Only players: a mob moved to another dimension is a new copy, so @s would name the old one.
+        commands += [f"execute at @s[type=minecraft:player] unless dimension {full} run "
+                     "effect give @s minecraft:slow_falling 30 0 true",
+                     f"execute at @s[type=minecraft:player] unless dimension {full} in {full} run "
+                     f"tp @s 0 {fallback} 0"]
     return commands
 
 
