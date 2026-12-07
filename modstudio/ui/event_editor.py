@@ -160,14 +160,15 @@ class GraphScene(QGraphicsScene):
 class EventEditor(QDialog):
     def __init__(self, store: ElementStore, screens: list[str], mod_items: list[str], event: EventElement | None = None,
                  parent: QWidget | None = None, settings: list[str] | None = None,
-                 mobs: list[str] | None = None):
+                 mobs: list[str] | None = None, draft: EventElement | None = None):
         super().__init__(parent)
         self.store = store
         self.screens = screens
         self.settings = settings or []
         self.mobs = mobs or []
         self.original = event
-        e = event or EventElement("", "")
+        self.switch_to_blocks: EventElement | None = None
+        e = draft or event or EventElement("", "")
         self.setWindowTitle(f"Edit Event: {e.name}" if event else "New Event")
         self.resize(1100, 640)
         self.nodes: list[dict] = [dict(n, params=dict(n.get("params", {}))) for n in e.nodes]
@@ -247,6 +248,9 @@ class EventEditor(QDialog):
         splitter.setSizes([200, 640, 260])
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        blocks_view = buttons.addButton("Blocks view", QDialogButtonBox.ResetRole)
+        blocks_view.setToolTip("Show this event as Scratch-style blocks (steps not joined to the start are left out)")
+        blocks_view.clicked.connect(self._to_blocks)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
@@ -397,6 +401,18 @@ class EventEditor(QDialog):
         return widget
 
     # -------------------------------------------------------------- save
+    def _to_blocks(self) -> None:
+        from modstudio.core.logic_blocks import unreachable
+
+        draft = self.graph()
+        lost = unreachable(draft)
+        if lost and QMessageBox.question(
+                self, "Blocks view", f"{lost} step(s) are not joined to the start, so the blocks view leaves them "
+                "out. Switch anyway?") != QMessageBox.Yes:
+            return
+        self.switch_to_blocks = draft
+        self.reject()
+
     def graph(self) -> EventElement:
         return EventElement(self.name.text().strip(), "", trigger=self.trigger_key(),
                             target=self.target.text().strip() if TRIGGERS[self.trigger_key()][1] else "",

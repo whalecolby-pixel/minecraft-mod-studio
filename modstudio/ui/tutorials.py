@@ -94,8 +94,8 @@ QUESTS: list[Quest] = [
     ]),
     Quest("first_event", "Make something happen", "Use an event: when a player does something, react.", "event", [
         Step("Open a mod you made (Home page).", _studio_project, lambda w: w.home.btn_open),
-        Step("On My Mod, press Add and pick Event. Choose a trigger, add an action like Send a chat message, "
-             "and save.", lambda w: bool(_elements(w, "event")), _nav("btn_add")),
+        Step("On My Mod, press Add and pick Event. Pick what starts it, drag a blue block like Send a chat message "
+             "under it, and save.", lambda w: bool(_elements(w, "event")), _nav("btn_add")),
         Step("Press Play on the Test page and do the thing that triggers it.", _game_running, lambda w: w.btn_play),
     ]),
     Quest("quick_start", "Use a quick-start set", "Add a whole gem set (ore, block, recipes) in one click.", "ore", [

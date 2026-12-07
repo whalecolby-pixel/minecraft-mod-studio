@@ -7,11 +7,19 @@ that can open a screen can open the settings screen.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
-from modstudio.core.designers import class_name, java_string
 from modstudio.core.elements import ELEMENT_TYPES, NAME_RE, Element, default_display_name
+
+def class_name(name: str, suffix: str = "") -> str:
+    return "".join(part.capitalize() for part in name.split("_") if part) + suffix
+
+
+def java_string(text: str) -> str:
+    return json.dumps(text)
+
 
 OPTION_TYPES = {
     "bool": "Yes / no switch",

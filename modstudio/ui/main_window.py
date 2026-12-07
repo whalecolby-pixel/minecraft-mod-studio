@@ -448,6 +448,15 @@ class MainWindow(QMainWindow):
             texts = {key: self.consoles.text(key) for key in INSTANCES}
             CrashDialog(self.workspace, self.settings, texts, instance, self, on_action=self.crash_action).exec()
 
+    def _event_dialog(self, store, screens, content, element, settings, mobs):
+        """Events open as Scratch-style blocks, unless they have steps the blocks cannot show."""
+        from modstudio.core.logic_blocks import unreachable
+        from modstudio.ui.blocks_editor import BlocksEditor
+
+        if element is not None and unreachable(element):
+            return EventEditor(store, screens, content, element, self, settings=settings, mobs=mobs)
+        return BlocksEditor(store, screens, content, element, self, settings=settings, mobs=mobs)
+
     def crash_action(self, action: str) -> None:
         """A fix button in the crash explainer."""
         if not self.workspace:
@@ -800,16 +809,29 @@ class MainWindow(QMainWindow):
             settings = [s for e in existing if e.type == "config" for s in e.setting_ids()]
             content = [e.name for e in existing if e.type in ("item", "block")]
             blocks = [e.name for e in existing if e.type == "block"]
+            mobs = [e.name for e in existing if e.type == "mob"]
             dialog = {
-                "event": lambda: EventEditor(store, screens, content, element, self, settings=settings,
-                                             mobs=[e.name for e in existing if e.type == "mob"]),
+                "event": lambda: self._event_dialog(store, screens, content, element, settings, mobs),
                 "config": lambda: ConfigDialog(store, element, self),
                 "screen": lambda: ScreenDesigner(store, screens, element, self),
                 "packet": lambda: PacketDialog(store, element, self),
                 "mixin": lambda: MixinDialog(store, element, self),
                 "ore": lambda: OreDialog(store, blocks, element, self),
             }[kind]()
-            if dialog.exec() != QDialog.Accepted:
+            result = dialog.exec()
+            # Switching between the blocks view and the node graph keeps the unsaved changes.
+            while kind == "event" and result != QDialog.Accepted and (
+                    getattr(dialog, "switch_to_graph", None) or getattr(dialog, "switch_to_blocks", None)):
+                draft = getattr(dialog, "switch_to_graph", None)
+                if draft is not None:
+                    dialog = EventEditor(store, screens, content, element, self, settings=settings, mobs=mobs,
+                                         draft=draft)
+                else:
+                    from modstudio.ui.blocks_editor import BlocksEditor
+                    dialog = BlocksEditor(store, screens, content, element, self, settings=settings, mobs=mobs,
+                                          draft=dialog.switch_to_blocks)
+                result = dialog.exec()
+            if result != QDialog.Accepted:
                 return
             saved = {"event": lambda: dialog.graph(), "screen": lambda: dialog.screen()}.get(kind, dialog.element)()
             hint = "Restart the game to see it (Apply code changes works for small changes inside methods)."
