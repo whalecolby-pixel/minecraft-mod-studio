@@ -118,7 +118,18 @@ jobs:
         env:
           MODSTUDIO_CACHE_DIR: ${{ runner.temp }}/studio-cache
           MODSTUDIO_CONFIG_DIR: ${{ runner.temp }}/studio-config
-        run: python tools/smoke_mod.py "$RUNNER_TEMP/smoke" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --install-java
+        # Many jobs download from Maven Central at once, which sometimes answers 429 (too many
+        # requests). Only that kind of failure is retried, after a pause.
+        run: |
+          for attempt in 1 2 3; do
+            rm -rf "$RUNNER_TEMP/smoke"
+            python tools/smoke_mod.py "$RUNNER_TEMP/smoke" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --install-java 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+            status=${PIPESTATUS[0]}
+            [ "$status" = 0 ] && exit 0
+            grep -qE "status code (429|50[234])|Could not resolve all" "$RUNNER_TEMP/smoke.log" || exit "$status"
+            echo "Download failure, retrying in $((attempt * 60)) seconds"; sleep $((attempt * 60))
+          done
+          exit 1
       # Software-rendered client on a virtual display: informative, not required
       # (GitHub runners have no GPU, so this can be slow or fail for reasons that
       # do not happen on a real machine).
