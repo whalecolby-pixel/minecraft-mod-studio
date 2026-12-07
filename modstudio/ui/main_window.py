@@ -191,6 +191,8 @@ class MainWindow(QMainWindow):
         self.share.ai.connect(self.open_connect_ai)
         self.share.add_card("recipe", "Translations", "Give your items and blocks names in other languages, all "
                             "in one table.", theme.PINK, self.open_translations)
+        self.share.add_card("rocket", "Publish", "Upload your finished jars to Modrinth and CurseForge as a new "
+                            "version.", theme.ACCENT, self.open_publish)
         self.share.add_card("save", "Back up to GitHub", "Keep every save point in a private GitHub repository, "
                             "safe even if this computer is not.", theme.ACCENT_2, self.open_backup)
         self.share.add_card("check", "Health check", "Is your mod fast, and does it work with JEI, Sodium and "
@@ -378,6 +380,13 @@ class MainWindow(QMainWindow):
                                 "Use Rebuild project files when you are back online.")
         finally:
             self.unsetCursor()
+
+    def open_publish(self) -> None:
+        if not self.workspace:
+            return
+        from modstudio.ui.publish_dialog import PublishDialog
+
+        PublishDialog(self.workspace, self.settings, self).exec()
 
     def open_backup(self) -> None:
         if self.workspace and self.snapshots:

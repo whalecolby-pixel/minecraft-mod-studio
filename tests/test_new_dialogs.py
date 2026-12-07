@@ -11,6 +11,7 @@ def test_new_windows_open_from_the_main_window(tmp_path, monkeypatch):
     from modstudio.ui.main_window import CONTENT, MainWindow
     from modstudio.ui.mob_dialog import MobDialog
     from modstudio.ui.port_dialog import PortDialog
+    from modstudio.ui.publish_dialog import PublishDialog
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr("modstudio.core.jdk.discover_jdks", lambda: [])
@@ -37,7 +38,8 @@ def test_new_windows_open_from_the_main_window(tmp_path, monkeypatch):
 
     for dialog in (HealthDialog(window), BackupDialog(window), RestoreDialog(window.settings, window),
                    PortDialog(window.workspace, window.settings, window), ConfigDialog(store, None, window),
-                   MobDialog(store, [], [], "1.21.1", None, window)):
+                   MobDialog(store, [], [], "1.21.1", None, window),
+                   PublishDialog(window.workspace, window.settings, window)):
         dialog.show()
         app.processEvents()
         dialog.close()
