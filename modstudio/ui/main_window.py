@@ -252,7 +252,8 @@ class MainWindow(QMainWindow):
         self.btn_delete_element.setEnabled(selected and (not imported or element.type == "recipe"))
         self.btn_delete_element.setToolTip("Items and blocks of an imported mod are removed in its code."
                                            if imported and element and element.type != "recipe" else "")
-        self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore"))
+        self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore", "loot",
+                                                                    "advancement"))
         self.btn_view_3d.setVisible(bool(element) and element.type in ("item", "block"))
         if element:
             name = element.display_name or element.name
@@ -734,6 +735,24 @@ class MainWindow(QMainWindow):
                 return
             saved = dialog.sound()
             hint = "Press Reload textures & recipes, then F3+T in the game, to hear it."
+        elif kind in ("loot", "advancement"):
+            from modstudio.ui.data_designers import AdvancementDialog, LootDialog
+
+            try:
+                existing = store.load_all()
+            except ElementError:
+                existing = []
+            content = [e.name for e in existing if e.type in ("item", "block")]
+            if kind == "loot":
+                dialog = LootDialog(store, content, element, self)
+            else:
+                dialog = AdvancementDialog(store, content, [e.name for e in existing if e.type == "advancement"],
+                                           element, self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            saved = dialog.element()
+            hint = ("Press Reload textures & recipes on the Test page, then Try in game."
+                    if kind == "loot" else "Press Reload textures & recipes on the Test page; press L in the game.")
         elif kind in ("event", "screen", "packet", "mixin", "ore"):
             try:
                 existing = store.load_all()
@@ -815,6 +834,10 @@ class MainWindow(QMainWindow):
             self.send_commands([f"recipe give @a {full}"])
         elif element.type == "ore":
             self.send_commands([f"execute at @a run place feature {full} ~2 ~-3 ~2"])
+        elif element.type == "loot":
+            self.send_commands([f"loot give @a loot {self.workspace.project.mod_id}:{element.table_id_path}"])
+        elif element.type == "advancement":
+            self.send_commands([f"advancement grant @a only {full}"])
         else:
             count = 64 if element.type == "block" else getattr(element, "stack_size", 64)
             self.send_commands([f"give @a {full} {count}"])

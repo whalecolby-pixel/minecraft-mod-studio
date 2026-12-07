@@ -43,6 +43,8 @@ KIND_COLORS = {
     "screen": "#8b7bff",
     "packet": "#22c3ee",
     "mixin": "#ff5c7a",
+    "loot": "#c98a4b",
+    "advancement": "#7be0c3",
 }
 
 PALETTES = {

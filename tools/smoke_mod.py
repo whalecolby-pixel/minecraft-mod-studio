@@ -117,6 +117,22 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     if "mixin" not in unsupported:
         store.save(MixinElement("server_start", "", target_class="net.minecraft.server.dedicated.DedicatedServer",
                                 method="initServer", returns="boolean", log_message="[smoke] mixin applied"))
+    from modstudio.core.data_elements import AdvancementElement, LootTableElement
+
+    store.save(LootTableElement("treasure", "Treasure", pools=[
+        {"rolls_min": 2, "rolls_max": 4, "entries": [{"item": "ruby", "weight": 5, "min": 1, "max": 3},
+                                                     {"item": "minecraft:diamond", "weight": 1},
+                                                     {"item": "", "weight": 2}]}]))
+    store.save(AdvancementElement("smoke_root", "", title="Smoke tests", description="Root", icon="ruby",
+                                  trigger="join", background="adventure"))
+    store.save(AdvancementElement("get_ruby", "", title="Shiny", icon="ruby", trigger="obtain_item", target="ruby",
+                                  parent="smoke_root", xp=5))
+    store.save(AdvancementElement("hunter", "", title="Hunter", icon="minecraft:iron_sword", trigger="kill_mob",
+                                  target="minecraft:zombie", parent="get_ruby", frame="challenge"))
+    store.save(AdvancementElement("snack", "", title="Snack", icon="minecraft:apple", trigger="eat_item",
+                                  target="minecraft:apple", parent="smoke_root", frame="goal"))
+    store.save(AdvancementElement("hot", "", title="Hot", icon="minecraft:netherrack", trigger="enter_dimension",
+                                  target="minecraft:the_nether", parent="smoke_root"))
     # One of each starter template, with words that do not clash with the elements above.
     from modstudio.core import starters
 
@@ -173,6 +189,7 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "setblock 4 -50 0 smoke_mod:sky_lamp": "Changed the block",
         "place feature smoke_mod:tin_ore_generation 0 -57 0": "Placed",
         "recipe give @a smoke_mod:tin_ingot_from_smelting": "",
+        "loot spawn 0 -45 0 loot smoke_mod:chests/treasure": "Dropped",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:

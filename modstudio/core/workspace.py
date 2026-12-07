@@ -133,6 +133,9 @@ def check_pack_support(pack: str, elements: list[Element], project: Project) -> 
     for element in elements:
         if element.type == "event":
             problems += [f"{element.name}.json: {p}" for p in element.validate(screens)]
+    from modstudio.core.data_elements import check_parents
+
+    problems += check_parents(elements)
     unsupported = set(pack_manifest(pack).get("unsupported", [])) | unsupported_kinds(project)
     kinds = sorted({e.kind_label for e in elements if e.type in unsupported})
     if kinds:
@@ -245,6 +248,10 @@ class Workspace:
             report.extend(element_report)
             owned += element_report.produced
             owned += self._write_assets(element)
+            if hasattr(element, "data_files"):
+                for rel, data in element.data_files(self.project.mod_id, self.project.mc_version).items():
+                    text = json.dumps(data, indent=2) + "\n"
+                    owned.append(_copy_if_changed(text.encode("utf-8"), self.root / "src/main/resources" / rel))
         from modstudio.core import translations
 
         lang_dir = self.root / "src/main/resources/assets" / self.project.mod_id / "lang"

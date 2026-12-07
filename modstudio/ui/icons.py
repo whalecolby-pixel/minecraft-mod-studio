@@ -153,6 +153,22 @@ def _draw(p: QPainter, name: str) -> None:  # noqa: C901 - one branch per icon
         p.drawRoundedRect(QRectF(3, 4.5, 18, 15), 2.5, 2.5)
         p.drawPath(_path([(7, 9.5), (10, 12), (7, 14.5)]))
         p.drawLine(QPointF(12, 15), QPointF(16.5, 15))
+    elif name == "chest":
+        p.drawRoundedRect(QRectF(3.5, 6, 17, 13.5), 2, 2)
+        p.drawLine(QPointF(3.5, 11), QPointF(20.5, 11))
+        p.drawRoundedRect(QRectF(10.5, 9.5, 3, 4), 0.8, 0.8)
+    elif name == "trophy":
+        path = QPainterPath(QPointF(7, 4))
+        path.lineTo(17, 4)
+        path.lineTo(17, 9)
+        path.quadTo(QPointF(17, 14.5), QPointF(12, 14.5))
+        path.quadTo(QPointF(7, 14.5), QPointF(7, 9))
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawPath(_path([(7, 6), (4, 6), (4, 8), (7, 10.5)]))
+        p.drawPath(_path([(17, 6), (20, 6), (20, 8), (17, 10.5)]))
+        p.drawLine(QPointF(12, 14.5), QPointF(12, 18))
+        p.drawLine(QPointF(8, 20), QPointF(16, 20))
     elif name == "close":
         p.drawLine(QPointF(7, 7), QPointF(17, 17))
         p.drawLine(QPointF(17, 7), QPointF(7, 17))
@@ -224,4 +240,4 @@ def icon(name: str, color: str = "#eef0fa", size: int = 20) -> QIcon:
 ICON_NAMES = ("home", "cube", "play", "rocket", "puzzle", "sparkle", "gear", "plus", "folder", "import", "item",
               "block", "recipe", "sound", "event", "screen", "packet", "mixin", "ore", "stop", "refresh", "bolt",
               "save", "help", "java", "users", "terminal", "trash", "edit", "check", "warning", "search", "back",
-              "next", "external", "hammer", "flame", "code", "close")
+              "next", "external", "hammer", "flame", "code", "close", "chest", "trophy")

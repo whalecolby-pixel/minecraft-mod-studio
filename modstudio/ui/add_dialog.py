@@ -11,6 +11,7 @@ from modstudio.ui.widgets import ActionCard, label
 GROUPS = [
     ("The basics", ("item", "block", "recipe", "sound")),
     ("The world", ("ore",)),
+    ("Rewards and goals", ("loot", "advancement")),
     ("Behaviour", ("event", "screen")),
     ("Advanced (needs some Java)", ("packet", "mixin")),
 ]

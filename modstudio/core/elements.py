@@ -533,3 +533,4 @@ def placeholder_png(name: str, kind: str) -> bytes:
 # Designer elements (Milestone 7) live in their own module; register them here so
 # from_json and ElementStore know them.
 import modstudio.core.designers  # noqa: E402,F401
+import modstudio.core.data_elements  # noqa: E402,F401

@@ -28,6 +28,8 @@ KINDS = {
     "screen": ("screen", "Screen", "A window with text and buttons, like a guide book page."),
     "packet": ("packet", "Packet", "Advanced: send your own data between the game and the server."),
     "mixin": ("mixin", "Mixin", "Advanced: run your code inside Minecraft's own code."),
+    "loot": ("chest", "Loot table", "Random rewards: what's in a chest, a gift, or what a mob drops."),
+    "advancement": ("trophy", "Advancement", "A goal players unlock, like 'Find a ruby', with a toast."),
 }
 FILTERS = [
     ("all", "All", None),
@@ -36,6 +38,7 @@ FILTERS = [
     ("crafting", "Recipes", {"recipe"}),
     ("sounds", "Sounds", {"sound"}),
     ("world", "World", {"ore"}),
+    ("goals", "Loot & goals", {"loot", "advancement"}),
     ("logic", "Behaviour", {"event", "screen", "packet", "mixin"}),
 ]
 LOADER_COLORS = {"fabric": "#dbb582", "neoforge": "#f48a3c", "forge": "#7c8ff5", "quilt": "#b57cf5"}
