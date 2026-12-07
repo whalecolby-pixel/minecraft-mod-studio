@@ -567,3 +567,4 @@ def default_texture(element: Element) -> bytes:
         return pixel_art.picture(kind, "#d94a6a" if kind == "food" else "#9fb7c9")
     return placeholder_png(element.name, element.type)
 import modstudio.core.config_element  # noqa: E402,F401
+import modstudio.core.mob_element  # noqa: E402,F401

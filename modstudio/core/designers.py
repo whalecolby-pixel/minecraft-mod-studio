@@ -55,6 +55,7 @@ NODE_SPECS: dict[str, tuple[str, str, list[tuple[str, str, str, object]]]] = {
     "set_block": ("Place a block", "action", [("block", "Block", "block", "minecraft:gold_block"),
                                              ("where", "Where", "choice:here|above", "above")]),
     "summon": ("Spawn a mob", "action", [("entity", "Mob", "entity", "minecraft:pig")]),
+    "spawn_mob": ("Spawn one of my mobs", "action", [("mob", "My mob", "mob", "")]),
     "xp": ("Give experience", "action", [("amount", "Points", "int", 10)]),
     "command": ("Run a command", "action", [("command", "Command", "text", "say hi")]),
     "open_screen": ("Open a screen", "action", [("screen", "Screen", "screen", "")]),
@@ -141,6 +142,8 @@ class EventElement(Element):
                                     "triggers.")
                 if screens is not None and params.get("screen") not in screens:
                     problems.append(f"Open a screen: there is no screen named {params.get('screen')!r}.")
+            if kind == "spawn_mob" and not NAME_RE.match(str(params.get("mob", ""))):
+                problems.append("Spawn one of my mobs: pick one of your mobs (make one with Add > Mob).")
             if kind == "setting_on":
                 setting = str(params.get("setting", ""))
                 if not re.match(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$", setting):
@@ -178,6 +181,8 @@ class EventElement(Element):
             return f"setblock ~ ~{1 if p.get('where') == 'above' else 0} ~ {nid('block')}"
         if kind == "summon":
             return f"summon {nid('entity')} ~ ~1 ~"
+        if kind == "spawn_mob":
+            return f"execute positioned ~ ~1 ~ run function {mod_id}:spawn/{p.get('mob', '')}"
         if kind == "xp":
             return f"experience add @s {int(float(p.get('amount', 1)))} points"
         if kind == "command":

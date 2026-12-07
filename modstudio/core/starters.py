@@ -176,6 +176,24 @@ def _food(name: str, word: str, color: str, _mod: str) -> Made:
             (smelt, None)]
 
 
+def _mob(name: str, word: str, _color: str, _mod: str) -> Made:
+    """A tougher zombie with a sword and its own drops."""
+    from modstudio.core.data_elements import LootTableElement
+    from modstudio.core.mob_element import MobElement
+
+    title = word.strip().title()
+    loot = LootTableElement(f"{name}_drops", f"{title} drops", kind="mob", pools=[
+        {"rolls_min": 1, "rolls_max": 1, "entries": [
+            {"item": "minecraft:emerald", "weight": 3, "min": 1, "max": 3},
+            {"item": "minecraft:diamond", "weight": 1},
+        ]},
+        {"rolls_min": 0, "rolls_max": 2, "entries": [{"item": "minecraft:rotten_flesh", "weight": 1}]},
+    ])
+    mob = MobElement(name, title, base="minecraft:zombie", health=60, speed=1.2, attack_damage=7, size=1.3,
+                     main_hand="minecraft:iron_sword", helmet="minecraft:iron_helmet", drops=loot.name)
+    return [(loot, None), (mob, None)]
+
+
 STARTERS: dict[str, Starter] = {s.key: s for s in (
     Starter("gem", "A new gem and its ore", "A gem, its ore, a storage block, recipes and ore veins underground.", "ore", "Gem name", "Ruby", "#e0245e",
             ("item", "block", "recipe", "ore"), _ore_set),
@@ -185,6 +203,8 @@ STARTERS: dict[str, Starter] = {s.key: s for s in (
             "hammer", "Material name", "Ruby", "#e0245e", ("item", "recipe"), _tool_set),
     Starter("food", "A new food", "Something tasty to eat, a recipe, and a cooked version from the furnace.",
             "sparkle", "Food name", "Berry Pie", "#d94a6a", ("item", "recipe"), _food),
+    Starter("mob", "A new mob", "A big, tough zombie boss with a sword, a helmet and its own treasure drops.",
+            "mob", "Mob name", "Ruby Brute", "#7fd36b", ("mob", "loot"), _mob),
     Starter("lamp", "A glowing lamp", "A bright block that lights up the area, with a recipe.",
             "bolt", "Lamp colour word", "Sky", "#5ec8ff", ("block", "recipe"), _lamp),
     Starter("lucky", "A lucky block", "Break it for a surprise: diamonds, gold, or a zombie!",

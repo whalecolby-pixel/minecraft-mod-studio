@@ -148,6 +148,17 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         {"rolls_min": 2, "rolls_max": 4, "entries": [{"item": "ruby", "weight": 5, "min": 1, "max": 3},
                                                      {"item": "minecraft:diamond", "weight": 1},
                                                      {"item": "", "weight": 2}]}]))
+    store.save(LootTableElement("zombie_loot", "Zombie loot", kind="mob", pools=[
+        {"rolls_min": 1, "rolls_max": 1, "entries": [{"item": "ruby", "weight": 1}]}]))
+    from modstudio.core.mob_element import MobElement
+
+    store.save(MobElement("ruby_zombie", "Ruby Zombie", health=40, speed=1.5, attack_damage=6, size=1.5,
+                          glowing=True, main_hand="ruby_sword", helmet="minecraft:iron_helmet", drops="zombie_loot"))
+    store.save(MobElement("tiny_cow", "Tiny Cow", base="minecraft:cow", health=4, baby=True))
+    store.save(EventElement("spawn_check", "", trigger="block_broken", target="ruby_lamp", nodes=[
+        {"id": "s", "kind": "trigger"},
+        {"id": "m", "kind": "spawn_mob", "params": {"mob": "ruby_zombie"}},
+    ], links=[["s", "next", "m"]]))
     store.save(AdvancementElement("smoke_root", "", title="Smoke tests", description="Root", icon="ruby",
                                   trigger="join", background="adventure"))
     store.save(AdvancementElement("get_ruby", "", title="Shiny", icon="ruby", trigger="obtain_item", target="ruby",
@@ -163,7 +174,7 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
 
     for key, word in (("gem", "Smoky Quartz"), ("metal", "Tin"), ("lamp", "Sky"), ("lucky", "Lucky"),
                       ("welcome", "Hello from the smoke test!"), ("guide", "Survival"),
-                      ("tools", "Smoky Quartz"), ("food", "Berry Pie")):
+                      ("tools", "Smoky Quartz"), ("food", "Berry Pie"), ("mob", "Smoke Brute")):
         starters.add_to(store, starters.build(key, word, starters.STARTERS[key].default_color, "Smoke"))
     ws.regenerate(settings)
 
@@ -216,6 +227,10 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "place feature smoke_mod:tin_ore_generation 0 -57 0": "Placed",
         "recipe give @a smoke_mod:tin_ingot_from_smelting": "",
         "loot spawn 0 -45 0 loot smoke_mod:chests/treasure": "Dropped",
+        "execute positioned 0 -45 0 run function smoke_mod:spawn/ruby_zombie": "",
+        "execute positioned 0 -45 0 run function smoke_mod:spawn/tiny_cow": "",
+        'execute if entity @e[type=minecraft:zombie,name="Ruby Zombie"]': "Test passed",
+        'execute if entity @e[type=minecraft:cow,name="Tiny Cow"]': "Test passed",
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_sword",' + count + '}}': "Summoned",
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_apple",' + count + '}}': "Summoned",
         "setblock 5 -50 0 smoke_mod:ruby_block": "Changed the block",

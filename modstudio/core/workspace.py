@@ -144,6 +144,18 @@ def check_pack_support(pack: str, elements: list[Element], project: Project) -> 
     from modstudio.core.data_elements import check_parents
 
     problems += check_parents(elements)
+    mob_loot = {e.name for e in elements if e.type == "loot" and e.kind == "mob"}
+    mobs = {e.name for e in elements if e.type == "mob"}
+    for element in elements:
+        if element.type == "event":
+            for node in element.nodes:
+                mob = node.get("params", {}).get("mob", "")
+                if node.get("kind") == "spawn_mob" and mob not in mobs:
+                    problems.append(f"{element.name}.json: there is no mob named {mob!r}.")
+    for element in elements:
+        if element.type == "mob" and element.drops and element.drops not in mob_loot:
+            problems.append(f"{element.name}.json: drops {element.drops!r} is not one of your 'What a mob drops' "
+                            "loot tables.")
     unsupported = set(pack_manifest(pack).get("unsupported", [])) | unsupported_kinds(project)
     kinds = sorted({e.kind_label for e in elements if e.type in unsupported})
     if kinds:
@@ -258,7 +270,7 @@ class Workspace:
             owned += self._write_assets(element)
             if hasattr(element, "data_files"):
                 for rel, data in element.data_files(self.project.mod_id, self.project.mc_version).items():
-                    text = json.dumps(data, indent=2) + "\n"
+                    text = data if isinstance(data, str) else json.dumps(data, indent=2) + "\n"
                     owned.append(_copy_if_changed(text.encode("utf-8"), self.root / "src/main/resources" / rel))
         from modstudio.core import translations
 

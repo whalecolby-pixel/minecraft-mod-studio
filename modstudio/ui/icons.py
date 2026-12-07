@@ -94,6 +94,11 @@ def _draw(p: QPainter, name: str) -> None:  # noqa: C901 - one branch per icon
         p.drawRoundedRect(QRectF(3, 4.5, 18, 13), 2.5, 2.5)
         p.drawLine(QPointF(9, 20.5), QPointF(15, 20.5))
         p.drawLine(QPointF(12, 17.5), QPointF(12, 20.5))
+    elif name == "mob":  # a creeper-ish face
+        p.drawRoundedRect(QRectF(4, 3.5, 16, 17), 2.5, 2.5)
+        p.drawRect(QRectF(7.5, 7.5, 3, 3))
+        p.drawRect(QRectF(13.5, 7.5, 3, 3))
+        p.drawPath(_path([(10.5, 12.5), (13.5, 12.5), (13.5, 17), (12, 15.5), (10.5, 17)], True))
     elif name == "sliders":
         for y, knob in ((6, 15), (12, 8), (18, 13)):
             p.drawLine(QPointF(3.5, y), QPointF(20.5, y))

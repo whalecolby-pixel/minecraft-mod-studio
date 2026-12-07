@@ -46,6 +46,7 @@ KIND_COLORS = {
     "loot": "#c98a4b",
     "advancement": "#7be0c3",
     "config": "#b0c4de",
+    "mob": "#7fd36b",
 }
 
 PALETTES = {

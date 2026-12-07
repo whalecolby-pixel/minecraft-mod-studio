@@ -29,6 +29,7 @@ KINDS = {
     "config": ("sliders", "Settings page", "Options players can switch in the game, saved to a config file."),
     "packet": ("packet", "Packet", "Advanced: send your own data between the game and the server."),
     "mixin": ("mixin", "Mixin", "Advanced: run your code inside Minecraft's own code."),
+    "mob": ("mob", "Mob", "Your own mob, built on a Minecraft one: name, strength, gear and drops."),
     "loot": ("chest", "Loot table", "Random rewards: what's in a chest, a gift, or what a mob drops."),
     "advancement": ("trophy", "Advancement", "A goal players unlock, like 'Find a ruby', with a toast."),
 }
@@ -38,7 +39,7 @@ FILTERS = [
     ("blocks", "Blocks", {"block"}),
     ("crafting", "Recipes", {"recipe"}),
     ("sounds", "Sounds", {"sound"}),
-    ("world", "World", {"ore"}),
+    ("world", "World & mobs", {"ore", "mob"}),
     ("goals", "Loot & goals", {"loot", "advancement"}),
     ("logic", "Behaviour", {"event", "screen", "config", "packet", "mixin"}),
 ]

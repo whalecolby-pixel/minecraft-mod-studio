@@ -254,7 +254,7 @@ class MainWindow(QMainWindow):
         self.btn_delete_element.setToolTip("Items and blocks of an imported mod are removed in its code."
                                            if imported and element and element.type != "recipe" else "")
         self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore", "loot",
-                                                                    "advancement"))
+                                                                    "advancement", "mob"))
         self.btn_view_3d.setVisible(bool(element) and element.type in ("item", "block"))
         if element:
             name = element.display_name or element.name
@@ -736,8 +736,9 @@ class MainWindow(QMainWindow):
                 return
             saved = dialog.sound()
             hint = "Press Reload textures & recipes, then F3+T in the game, to hear it."
-        elif kind in ("loot", "advancement"):
+        elif kind in ("loot", "advancement", "mob"):
             from modstudio.ui.data_designers import AdvancementDialog, LootDialog
+            from modstudio.ui.mob_dialog import MobDialog
 
             try:
                 existing = store.load_all()
@@ -746,6 +747,10 @@ class MainWindow(QMainWindow):
             content = [e.name for e in existing if e.type in ("item", "block")]
             if kind == "loot":
                 dialog = LootDialog(store, content, element, self)
+            elif kind == "mob":
+                mob_loot = [e.name for e in existing if e.type == "loot" and e.kind == "mob"]
+                dialog = MobDialog(store, mob_loot, [f"{self.workspace.project.mod_id}:{n}" for n in content],
+                                   self.workspace.project.mc_version, element, self)
             else:
                 dialog = AdvancementDialog(store, content, [e.name for e in existing if e.type == "advancement"],
                                            element, self)
@@ -753,7 +758,8 @@ class MainWindow(QMainWindow):
                 return
             saved = dialog.element()
             hint = ("Press Reload textures & recipes on the Test page, then Try in game."
-                    if kind == "loot" else "Press Reload textures & recipes on the Test page; press L in the game.")
+                    if kind in ("loot", "mob") else
+                    "Press Reload textures & recipes on the Test page; press L in the game.")
         elif kind in ("event", "screen", "packet", "mixin", "ore", "config"):
             try:
                 existing = store.load_all()
@@ -764,7 +770,8 @@ class MainWindow(QMainWindow):
             content = [e.name for e in existing if e.type in ("item", "block")]
             blocks = [e.name for e in existing if e.type == "block"]
             dialog = {
-                "event": lambda: EventEditor(store, screens, content, element, self, settings=settings),
+                "event": lambda: EventEditor(store, screens, content, element, self, settings=settings,
+                                             mobs=[e.name for e in existing if e.type == "mob"]),
                 "config": lambda: ConfigDialog(store, element, self),
                 "screen": lambda: ScreenDesigner(store, screens, element, self),
                 "packet": lambda: PacketDialog(store, element, self),
@@ -841,6 +848,9 @@ class MainWindow(QMainWindow):
             self.send_commands([f"loot give @a loot {self.workspace.project.mod_id}:{element.table_id_path}"])
         elif element.type == "advancement":
             self.send_commands([f"advancement grant @a only {full}"])
+        elif element.type == "mob":
+            self.send_commands([f"execute at @p positioned ^ ^ ^3 run function "
+                                f"{self.workspace.project.mod_id}:{element.function_path}"])
         else:
             count = 64 if element.type == "block" else getattr(element, "stack_size", 64)
             if getattr(element, "item_kind", "plain") in ("sword", "pickaxe", "axe", "shovel"):
