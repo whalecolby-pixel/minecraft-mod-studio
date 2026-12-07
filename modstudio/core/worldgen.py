@@ -42,16 +42,21 @@ MOBS = {"base": "Same as the base biome", "no_monsters": "No monsters", "none": 
 COLOR_FIELDS = ("sky_color", "fog_color", "water_color", "grass_color", "foliage_color")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
-# terrain -> (label, noise settings, dimension type, spread range, "under" height or None)
+# terrain -> (label, noise settings, dimension type, spread range, "under" height or None,
+#             fallback height or None). Travel uses /spreadplayers, which finds dry, safe ground within
+#             the range around 0, 0 (bigger ranges look at more chunks). If there is none (all ocean),
+#             the player drops in from the fallback height with slow falling instead.
 TERRAINS = {
-    "normal": ("Normal hills and valleys", "minecraft:overworld", "minecraft:overworld", 8, None),
-    "amplified": ("Huge mountains (amplified)", "minecraft:amplified", "minecraft:overworld", 8, None),
-    "floating_islands": ("Floating islands", "minecraft:floating_islands", "minecraft:overworld", 96, None),
-    "caves": ("One giant cave", "minecraft:caves", "minecraft:overworld_caves", 8, 180),
-    "nether": ("Like the Nether (lava sea, ceiling)", "minecraft:nether", "minecraft:the_nether", 8, 120),
-    "end": ("End islands", "minecraft:end", "minecraft:overworld", 64, None),
-    "flat": ("Flat (like a superflat world)", "", "minecraft:overworld", 4, None),
+    "normal": ("Normal hills and valleys", "minecraft:overworld", "minecraft:overworld", 48, None, 200),
+    "amplified": ("Huge mountains (amplified)", "minecraft:amplified", "minecraft:overworld", 48, None, 300),
+    "floating_islands": ("Floating islands", "minecraft:floating_islands", "minecraft:overworld", 96, None, 200),
+    "caves": ("One giant cave", "minecraft:caves", "minecraft:overworld_caves", 48, 180, None),
+    "nether": ("Like the Nether (lava sea, ceiling)", "minecraft:nether", "minecraft:the_nether", 48, 120, None),
+    "end": ("End islands", "minecraft:end", "minecraft:overworld", 96, None, 100),
+    "flat": ("Flat (like a superflat world)", "", "minecraft:overworld", 8, None, None),
 }
+VANILLA_TRAVEL = {"minecraft:overworld": (48, None, 200), "minecraft:the_nether": (48, 120, None),
+                  "minecraft:the_end": (16, None, 100)}
 VANILLA_DIMENSIONS = {"minecraft:overworld": "The Overworld", "minecraft:the_nether": "The Nether",
                       "minecraft:the_end": "The End"}
 MAX_BIOMES = 6
@@ -244,7 +249,7 @@ class DimensionElement(Element):
         return self.name
 
     def dimension_json(self, mod_id: str) -> dict:
-        _label, noise, dim_type, _range, _under = TERRAINS[self.terrain]
+        _label, noise, dim_type, *_travel = TERRAINS[self.terrain]
         biomes = [full_ref(b, mod_id) for b in self.biomes]
         if self.terrain == "flat":
             generator = {"type": "minecraft:flat", "settings": {
@@ -266,26 +271,27 @@ class DimensionElement(Element):
         folder = "functions" if versions.features(mc_version)["plural_data"] else "function"
         go = (f"# Takes the player to {self.display_name} (near 0, 0, on safe ground).\n"
               f"# Made in Minecraft Mod Studio. Use it with /execute as <player> run function {mod_id}:{self.function_path}\n"
-              f"{go_to_command(self.name, mod_id, {self.name: self.terrain})}\n")
+              + "".join(c + "\n" for c in go_to_commands(self.name, mod_id, self.terrain)))
         return {f"data/{mod_id}/dimension/{self.name}.json": self.dimension_json(mod_id),
                 f"data/{mod_id}/{folder}/{self.function_path}.mcfunction": go}
 
 
-def go_to_command(dimension: str, mod_id: str, terrains: dict[str, str] | None = None) -> str:
-    """A command that moves the player (@s) to a safe spot near 0, 0 in a dimension.
+def go_to_commands(dimension: str, mod_id: str, terrain: str = "normal") -> list[str]:
+    """Commands that move @s to a safe spot near 0, 0 in a dimension.
 
-    ``terrains``: your dimension names -> their terrain, so a nether-like world lands below its ceiling.
+    ``terrain`` is the terrain of your own dimension (so a nether-like world lands below its ceiling).
     """
     full = full_ref(dimension, mod_id)
-    spread, under = 8, None
-    if full == "minecraft:the_nether":
-        under = 120
-    elif full == "minecraft:the_end":
-        spread = 16
-    elif terrains and dimension in terrains and terrains[dimension] in TERRAINS:
-        _l, _n, _t, spread, under = TERRAINS[terrains[dimension]]
+    if full in VANILLA_TRAVEL:
+        spread, under, fallback = VANILLA_TRAVEL[full]
+    else:
+        _l, _n, _t, spread, under, fallback = TERRAINS.get(terrain, TERRAINS["normal"])
     height = f"under {under} " if under else ""
-    return f"execute in {full} run spreadplayers 0 0 0 {spread} {height}false @s"
+    commands = [f"execute in {full} run spreadplayers 0 0 0 {spread} {height}false @s"]
+    if fallback:
+        commands += [f"execute at @s unless dimension {full} run effect give @s minecraft:slow_falling 30 0 true",
+                     f"execute at @s unless dimension {full} in {full} run tp @s 0 {fallback} 0"]
+    return commands
 
 
 # =================================================================== structure

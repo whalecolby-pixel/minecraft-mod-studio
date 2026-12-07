@@ -993,8 +993,15 @@ class MainWindow(QMainWindow):
         elif element.type == "advancement":
             self.send_commands([f"advancement grant @a only {full}"])
         elif element.type == "mob":
-            self.send_commands([f"execute at @p positioned ^ ^ ^3 run function "
-                                f"{self.workspace.project.mod_id}:{element.function_path}"])
+            from modstudio.core.mob_element import HOSTILE
+
+            commands = [f"execute at @p positioned ^ ^ ^3 run function "
+                        f"{self.workspace.project.mod_id}:{element.function_path}"]
+            if element.base in HOSTILE:
+                # The test server starts on Peaceful, where monsters vanish at once.
+                commands.insert(0, "difficulty easy")
+                self.toast("Switched the test server to Easy so your monster stays.", "info")
+            self.send_commands(commands)
         elif element.type == "dimension":
             self.send_commands([f"execute as @p run function {self.workspace.project.mod_id}:{element.function_path}"])
         elif element.type == "structure":

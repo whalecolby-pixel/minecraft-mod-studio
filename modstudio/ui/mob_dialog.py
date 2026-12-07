@@ -168,7 +168,7 @@ class MobDialog(QDialog):
         self.hearts.setText(f"= {hearts:g} hearts")
         name = self.name.text().strip() or "<name>"
         self.command.setText(f"Spawn it in the game with:  /function <your mod>:spawn/{name}  "
-                             "(or select it on My Mod and press Try in game).")
+                             "(or select it on My Mod and press Try in game). Monsters vanish at once on Peaceful.")
 
     def element(self) -> MobElement:
         return MobElement(self.name.text().strip(), self.display.text().strip(), base=self.base.currentData(),

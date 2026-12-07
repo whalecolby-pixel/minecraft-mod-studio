@@ -56,12 +56,15 @@ def test_dimension_files_and_travel():
     assert dim["type"] == "minecraft:overworld"
     assert dim["generator"]["settings"] == "minecraft:floating_islands"
     assert dim["generator"]["biome_source"] == {"type": "minecraft:fixed", "biome": "mymod:glow"}
-    assert files["data/mymod/function/go/sky.mcfunction"].strip().endswith(
-        "execute in mymod:sky run spreadplayers 0 0 0 96 false @s")
+    go = files["data/mymod/function/go/sky.mcfunction"]
+    assert "execute in mymod:sky run spreadplayers 0 0 0 96 false @s\n" in go
+    # No dry land nearby: drop in from above with slow falling.
+    assert "execute at @s unless dimension mymod:sky in mymod:sky run tp @s 0 200 0" in go
     old = DimensionElement("hot", "Hot", terrain="nether", biomes=["a", "minecraft:crimson_forest"])
     files = old.data_files("mymod", "1.20.1")
     assert files["data/mymod/dimension/hot.json"]["generator"]["biome_source"]["type"] == "minecraft:checkerboard"
     assert "under 120" in files["data/mymod/functions/go/hot.mcfunction"]
+    assert "tp @s" not in files["data/mymod/functions/go/hot.mcfunction"]
     flat = DimensionElement("flat", "Flat", terrain="flat").dimension_json("mymod")
     assert flat["generator"]["type"] == "minecraft:flat"
     assert DimensionElement("x", "X", biomes=[]).validate()
@@ -77,8 +80,14 @@ def test_event_actions():
     e = EventElement("t", "", trigger="block_broken", target="x")
     assert e.command_for({"kind": "go_to_dimension", "params": {"dimension": "sky"}}, "mymod") == \
         "function mymod:go/sky"
-    assert "execute in minecraft:the_nether run spreadplayers 0 0 0 8 under 120" in e.command_for(
+    assert "execute in minecraft:the_nether run spreadplayers 0 0 0 48 under 120" in e.command_for(
         {"kind": "go_to_dimension", "params": {"dimension": "minecraft:the_nether"}}, "mymod")
+    home = EventElement("h", "", trigger="player_joined", nodes=[
+        {"id": "s", "kind": "trigger"},
+        {"id": "g", "kind": "go_to_dimension", "params": {"dimension": "minecraft:overworld"}}],
+        links=[["s", "next", "g"]])
+    body = home.java_body("server", "mymod", "com.x")
+    assert body.count("ModEvents.run(") == 3 and "unless dimension minecraft:overworld" in body
     assert e.command_for({"kind": "place_structure", "params": {"structure": "hut", "where": "in front"}},
                          "mymod") == "execute positioned ^ ^ ^2 run place template mymod:hut"
 

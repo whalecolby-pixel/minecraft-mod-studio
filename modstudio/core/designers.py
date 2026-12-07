@@ -194,8 +194,8 @@ class EventElement(Element):
         if kind == "go_to_dimension":
             target = str(p.get("dimension", ""))
             if ":" in target:
-                from modstudio.core.worldgen import go_to_command
-                return go_to_command(target, mod_id)
+                from modstudio.core.worldgen import go_to_commands
+                return "\n".join(go_to_commands(target, mod_id))
             return f"function {mod_id}:go/{target}"
         if kind == "place_structure":
             where = "^ ^ ^2" if p.get("where") == "in front" else "~ ~ ~"
@@ -250,7 +250,8 @@ class EventElement(Element):
                             screen = class_name(str(node.get("params", {}).get("screen", "")), "Screen")
                             lines.append("    " * pad + f"{package}.client.ModScreens.open{screen}();")
                     elif side == "server":
-                        lines.append("    " * pad + f"ModEvents.run(serverPlayer, pos, {java_string(self.command_for(node, mod_id))});")
+                        for command in self.command_for(node, mod_id).split("\n"):
+                            lines.append("    " * pad + f"ModEvents.run(serverPlayer, pos, {java_string(command)});")
                 node = self.next_of(node["id"], "next")
                 depth += 1
 

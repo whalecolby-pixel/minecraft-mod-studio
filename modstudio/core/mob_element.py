@@ -35,6 +35,11 @@ BASE_MOBS = {
 }
 
 
+# Monsters vanish straight away on Peaceful difficulty.
+HOSTILE = {"minecraft:zombie", "minecraft:husk", "minecraft:skeleton", "minecraft:spider", "minecraft:creeper",
+           "minecraft:slime", "minecraft:piglin", "minecraft:vindicator"}
+
+
 def _float(value, fallback: float) -> float:
     try:
         return float(value)

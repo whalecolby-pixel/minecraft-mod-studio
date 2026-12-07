@@ -272,9 +272,13 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "place feature smoke_mod:ruby_vein 0 -57 0": "Placed",
         "setblock 3 -50 0 smoke_mod:smoky_quartz_ore": "Changed the block",
         "setblock 4 -50 0 smoke_mod:sky_lamp": "Changed the block",
+        # Tin veins pick random heights from -16 to 96 in the chunk: give them stone to replace.
+        "fill 0 -16 0 15 96 15 minecraft:stone": "Successfully filled",
         "place feature smoke_mod:tin_ore_generation 0 -57 0": "Placed",
         "recipe give @a smoke_mod:tin_ingot_from_smelting": "",
         "loot spawn 0 -45 0 loot smoke_mod:chests/treasure": "Dropped",
+        # Monsters vanish on Peaceful (the test server's default).
+        "difficulty easy": "",
         "execute positioned 0 -45 0 run function smoke_mod:spawn/ruby_zombie": "",
         "execute positioned 0 -45 0 run function smoke_mod:spawn/tiny_cow": "",
         'execute if entity @e[type=minecraft:zombie,name="Ruby Zombie"]': "Test passed",
@@ -300,6 +304,10 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "execute in smoke_mod:crystal_world if entity @e[tag=traveller,x=0,y=0,z=0,distance=..500]": "Test passed",
         "execute in smoke_mod:ember_world if entity @e[tag=nether_traveller,x=0,y=0,z=0,distance=..500]":
             "Test passed",
+        # Where they ended up (printed to help when the checks above fail).
+        "data get entity @e[tag=traveller,limit=1] Pos": "",
+        "data get entity @e[tag=nether_traveller,limit=1] Pos": "",
+        "execute in smoke_mod:crystal_world run spreadplayers 0 0 0 48 false @e[tag=traveller]": "",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:
