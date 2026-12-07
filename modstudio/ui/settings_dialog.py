@@ -6,12 +6,13 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+    QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from modstudio.core import java_installer, jdk
 from modstudio.core.settings import Settings
+from modstudio.ui import theme
 
 JAVA_HINTS = {
     "8": "Only for imported mods on Minecraft 1.16.5 and older",
@@ -27,8 +28,43 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("Settings")
         self.setMinimumWidth(640)
         self.settings = settings
+        self.look_changed = False
         self._jdk_edits: dict[str, QLineEdit] = {}
         self._jdk_status: dict[str, QLabel] = {}
+
+        look_box = QGroupBox("Look")
+        look_form = QFormLayout(look_box)
+        self.mode_buttons = QButtonGroup(self)
+        mode_row = QHBoxLayout()
+        for i, (key, text) in enumerate((("dark", "Dark"), ("light", "Light"))):
+            b = QPushButton(text)
+            b.setObjectName("chip")
+            b.setCheckable(True)
+            b.setChecked(settings.ui_theme == key)
+            b.setProperty("key", key)
+            self.mode_buttons.addButton(b, i)
+            mode_row.addWidget(b)
+        mode_row.addStretch(1)
+        look_form.addRow("Theme", mode_row)
+        self.accent_buttons = QButtonGroup(self)
+        accent_row = QHBoxLayout()
+        accent_row.setSpacing(10)
+        for i, (key, (name, a, b2)) in enumerate(theme.ACCENTS.items()):
+            swatch = QPushButton()
+            swatch.setCheckable(True)
+            swatch.setChecked(settings.ui_accent == key)
+            swatch.setFixedSize(34, 34)
+            swatch.setToolTip(name)
+            swatch.setProperty("key", key)
+            swatch.setCursor(Qt.PointingHandCursor)
+            swatch.setStyleSheet(
+                "QPushButton { border-radius: 17px; border: 3px solid transparent; padding: 0;"
+                f" background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {a}, stop:1 {b2}); }}"
+                f" QPushButton:checked {{ border-color: {theme.TEXT}; }}")
+            self.accent_buttons.addButton(swatch, i)
+            accent_row.addWidget(swatch)
+        accent_row.addStretch(1)
+        look_form.addRow("Accent colour", accent_row)
 
         jdk_box = QGroupBox("Java")
         jdk_form = QFormLayout(jdk_box)
@@ -101,6 +137,7 @@ class SettingsDialog(QDialog):
         body = QWidget()
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(0, 0, 8, 0)
+        body_layout.addWidget(look_box)
         body_layout.addWidget(jdk_box)
         body_layout.addWidget(test_box)
         body_layout.addWidget(online_box)
@@ -176,5 +213,11 @@ class SettingsDialog(QDialog):
         s.auto_join_server = self.auto_join.isChecked()
         s.curseforge_api_key = self.curseforge_key.text().strip()
         s.anthropic_api_key = self.anthropic_key.text().strip()
+        old_look = (s.ui_theme, s.ui_accent)
+        mode = self.mode_buttons.checkedButton()
+        accent = self.accent_buttons.checkedButton()
+        s.ui_theme = mode.property("key") if mode else "dark"
+        s.ui_accent = accent.property("key") if accent else "mint"
+        self.look_changed = (s.ui_theme, s.ui_accent) != old_look
         s.save()
         self.accept()

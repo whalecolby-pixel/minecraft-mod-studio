@@ -66,6 +66,7 @@ class HomePage(QWidget):
     open_project = Signal()
     import_project = Signal()
     open_recent = Signal(str)
+    start_tutorial = Signal(str)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -84,7 +85,7 @@ class HomePage(QWidget):
         words.addWidget(title)
         sub = label("Add new items, blocks, recipes and more, then try them in the real game with one click. "
                     "No coding needed to start.", wrap=True)
-        sub.setStyleSheet("color: #e6e9ff; font-size: 11pt;")
+        sub.setObjectName("heroSub")
         words.addWidget(sub)
         words.addSpacing(10)
         row = QHBoxLayout()
@@ -124,6 +125,26 @@ class HomePage(QWidget):
             widgets.fade_in(card, delay=60 * i)
         layout.addLayout(steps)
 
+        layout.addWidget(label("Learn step by step", "h2"))
+        layout.addWidget(label("Short tutorials that tick themselves off as you go. A glowing ring shows "
+                               "you where to click.", "muted"))
+        self.tutorial_grid = QGridLayout()
+        self.tutorial_grid.setSpacing(14)
+        self.tutorial_cards: dict[str, ActionCard] = {}
+        from modstudio.ui.tutorials import QUESTS
+
+        quest_colors = [theme.BLUE, theme.KIND_COLORS["recipe"], theme.KIND_COLORS["event"], theme.ACCENT,
+                        theme.PURPLE]
+        for i, quest in enumerate(QUESTS):
+            card = ActionCard(quest.icon, quest.title, quest.blurb, quest_colors[i % len(quest_colors)],
+                              compact=True)
+            card.clicked.connect(lambda k=quest.key: self.start_tutorial.emit(k))
+            self.tutorial_grid.addWidget(card, i // 3, i % 3)
+            self.tutorial_cards[quest.key] = card
+        for column in range(3):
+            self.tutorial_grid.setColumnStretch(column, 1)
+        layout.addLayout(self.tutorial_grid)
+
         recent_head = QHBoxLayout()
         recent_head.addWidget(label("Your mods", "h2"))
         recent_head.addStretch(1)
@@ -142,6 +163,18 @@ class HomePage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(page_scroll(body))
+
+    def set_tutorials(self, done: list[str], progress: dict[str, int]) -> None:
+        from modstudio.ui.tutorials import QUEST_BY_KEY
+
+        for key, card in self.tutorial_cards.items():
+            quest = QUEST_BY_KEY[key]
+            if key in done:
+                card.set_note("Done ✓")
+            elif progress.get(key):
+                card.set_note(f"Step {progress[key] + 1} of {len(quest.steps)}")
+            else:
+                card.set_note(f"{len(quest.steps)} steps")
 
     def set_recent(self, entries: list[tuple[str, dict | None]]) -> None:
         """entries: (folder, modstudio.json contents or None when it is gone)."""
@@ -409,12 +442,12 @@ class ContentPage(QWidget):
             self.empty_text.setText("The studio looks for them in your mod's language, model and recipe files. "
                                     "Your code is on the Code page, where you can open and edit every file.")
             self.empty_button.setText("Open code")
-            self.empty_button.setIcon(icons.icon("code", "#062016", 18))
+            self.empty_button.setIcon(icons.icon("code", theme.PRIMARY_TEXT, 18))
         else:
             self.empty_title.setText("Your mod is empty")
             self.empty_text.setText("Click Add to make your first item. A ruby is a good start!")
             self.empty_button.setText("Add your first item")
-            self.empty_button.setIcon(icons.icon("plus", "#062016", 18))
+            self.empty_button.setIcon(icons.icon("plus", theme.PRIMARY_TEXT, 18))
         present = {e.type for e in elements}
         for chip in self.filters.buttons():
             kinds = FILTERS[self.filters.id(chip)][2]

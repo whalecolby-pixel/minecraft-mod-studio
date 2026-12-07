@@ -54,13 +54,13 @@ class Highlighter(QSyntaxHighlighter):
             return f
 
         self.comment = fmt(theme.FAINT, italic=True)
-        string = fmt("#9ee6a8")
-        number = fmt("#f7b267")
-        keyword = fmt("#c39bff", bold=True)
+        string = fmt(theme.SYNTAX["string"])
+        number = fmt(theme.SYNTAX["number"])
+        keyword = fmt(theme.SYNTAX["keyword"], bold=True)
         if suffix in (".java", ".kt", ".gradle", ".kts"):
             self.rules.append((re.compile(r"\b(" + "|".join(JAVA_KEYWORDS) + r")\b"), keyword))
-            self.rules.append((re.compile(r"@\w+"), fmt("#f48ab4")))
-            self.rules.append((re.compile(r"\b[A-Z][A-Za-z0-9_]*\b"), fmt("#7cc8ff")))
+            self.rules.append((re.compile(r"@\w+"), fmt(theme.SYNTAX["annotation"])))
+            self.rules.append((re.compile(r"\b[A-Z][A-Za-z0-9_]*\b"), fmt(theme.SYNTAX["type"])))
             self.rules.append((re.compile(r"\b\d+(\.\d+)?[fFdDlL]?\b"), number))
             self.rules.append((re.compile(r'"(\\.|[^"\\])*"|\'(\\.|[^\'\\])*\''), string))
             self.rules.append((re.compile(r"//.*$"), self.comment))
@@ -69,11 +69,11 @@ class Highlighter(QSyntaxHighlighter):
             self.rules.append((re.compile(r"\b(true|false|null)\b"), keyword))
             self.rules.append((re.compile(r"-?\b\d+(\.\d+)?\b"), number))
             self.rules.append((re.compile(r'"(\\.|[^"\\])*"'), string))
-            self.rules.append((re.compile(r'"(\\.|[^"\\])*"(?=\s*:)'), fmt("#7cc8ff")))
+            self.rules.append((re.compile(r'"(\\.|[^"\\])*"(?=\s*:)'), fmt(theme.SYNTAX["type"])))
             self.block_comments = False
         else:
             self.rules.append((re.compile(r"^\s*\[.*\]"), keyword))
-            self.rules.append((re.compile(r"^[\w.\-]+(?=\s*[=:])"), fmt("#7cc8ff")))
+            self.rules.append((re.compile(r"^[\w.\-]+(?=\s*[=:])"), fmt(theme.SYNTAX["type"])))
             self.rules.append((re.compile(r'"(\\.|[^"\\])*"'), string))
             self.rules.append((re.compile(r"\b\d+(\.\d+)?\b"), number))
             self.rules.append((re.compile(r"^\s*[#!].*$"), self.comment))

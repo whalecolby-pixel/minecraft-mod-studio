@@ -117,6 +117,12 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     if "mixin" not in unsupported:
         store.save(MixinElement("server_start", "", target_class="net.minecraft.server.dedicated.DedicatedServer",
                                 method="initServer", returns="boolean", log_message="[smoke] mixin applied"))
+    # One of each starter template, with words that do not clash with the elements above.
+    from modstudio.core import starters
+
+    for key, word in (("gem", "Smoky Quartz"), ("metal", "Tin"), ("lamp", "Sky"), ("lucky", "Lucky"),
+                      ("welcome", "Hello from the smoke test!"), ("guide", "Survival")):
+        starters.add_to(store, starters.build(key, word, starters.STARTERS[key].default_color, "Smoke"))
     ws.regenerate(settings)
 
     build = launcher.gradle_command(target, ["build"], settings, debug=False)
@@ -163,6 +169,10 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "loot spawn 0 -45 0 mine 1 -50 0 minecraft:diamond_shovel": "Dropped",
         "fill -6 -62 -6 6 -52 6 minecraft:stone": "Successfully filled",
         "place feature smoke_mod:ruby_vein 0 -57 0": "Placed",
+        "setblock 3 -50 0 smoke_mod:smoky_quartz_ore": "Changed the block",
+        "setblock 4 -50 0 smoke_mod:sky_lamp": "Changed the block",
+        "place feature smoke_mod:tin_ore_generation 0 -57 0": "Placed",
+        "recipe give @a smoke_mod:tin_ingot_from_smelting": "",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:

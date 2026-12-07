@@ -72,6 +72,7 @@ class MainWindow(QMainWindow):
         self._last_swap = 0.0
         self._jbr_cache: dict[str, bool] = {}
         self._built_once = False
+        self.tutorial_flags: set[str] = set()  # things done, for tutorial steps ("gave", "released")
 
         self._build_ui()
         self.processes.output.connect(self._on_output)
@@ -192,6 +193,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(central)
         self.rail.select(HOME, animate=False)
+        from modstudio.ui.tutorials import QuestPanel
+
+        self.quests = QuestPanel(self)
+        self.home.start_tutorial.connect(self.start_tutorial)
 
         for keys, slot in (("Ctrl+N", self.new_project), ("Ctrl+O", self.open_project_dialog),
                            ("Ctrl+,", self.open_settings), ("F5", self.play_now),
@@ -260,6 +265,7 @@ class MainWindow(QMainWindow):
                 data = None
             entries.append((path, data))
         self.home.set_recent(entries)
+        self.refresh_tutorials()
 
     def new_project(self) -> None:
         dialog = NewProjectDialog(self.settings, self)
@@ -362,7 +368,28 @@ class MainWindow(QMainWindow):
 
     def open_release(self) -> None:
         if self.workspace and self.regenerate(quiet=True):
-            ReleaseDialog(self.workspace, self.settings, self).exec()
+            if ReleaseDialog(self.workspace, self.settings, self).exec():
+                self.tutorial_flags.add("released")
+
+    # ------------------------------------------------------------ tutorials
+    def start_tutorial(self, key: str) -> None:
+        self.quests.start(key)
+
+    def refresh_tutorials(self) -> None:
+        self.home.set_tutorials(self.settings.tutorials_done, self.settings.tutorial_progress)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if hasattr(self, "quests") and self.quests.isVisible():
+            self.quests.place()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not self.settings.tutorials_offered:
+            self.settings.tutorials_offered = True
+            self.settings.save()
+            QTimer.singleShot(900, lambda: self.toast("New here? The tutorials on the Home page walk you through "
+                                                      "your first mod, step by step.", "info", 7000))
 
     def open_releases_folder(self) -> None:
         if self.workspace:
@@ -388,8 +415,26 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.workspace.root)))
 
     def open_settings(self) -> None:
-        SettingsDialog(self.settings, self).exec()
+        dialog = SettingsDialog(self.settings, self)
+        dialog.exec()
         self._jbr_cache.clear()
+        if dialog.look_changed:
+            from PySide6.QtWidgets import QApplication
+
+            theme.configure(self.settings.ui_theme, self.settings.ui_accent)
+            theme.apply(QApplication.instance())
+            if self._confirm("New colours", "Restart Mod Studio now so every part of it uses the new colours?"):
+                self.restart_app()
+
+    def restart_app(self) -> None:
+        """Start a fresh copy of the app, then close this one (asks about running games and unsaved files)."""
+        import sys
+
+        from PySide6.QtCore import QProcess
+
+        package_parent = str(Path(__file__).resolve().parents[2])
+        if self.close():
+            QProcess.startDetached(sys.executable, ["-m", "modstudio"], package_parent)
 
     def show_help(self) -> None:
         QMessageBox.information(
@@ -544,9 +589,25 @@ class MainWindow(QMainWindow):
         if self.workspace.project.imported:
             reasons = {kind: "In an imported mod, add this in your code (Code page)." for kind in KINDS
                        if kind != "recipe"}
-        dialog = AddDialog(reasons, self)
+        dialog = AddDialog(reasons, self, show_starters=not self.workspace.project.imported)
         if dialog.exec() == QDialog.Accepted and dialog.choice:
-            self.add_element(dialog.choice)
+            if dialog.choice.startswith("starter:"):
+                self.add_starter(dialog.choice.split(":", 1)[1])
+            else:
+                self.add_element(dialog.choice)
+
+    def add_starter(self, key: str) -> None:
+        from modstudio.ui.starter_dialog import StarterDialog
+
+        if not self.workspace or self.workspace.project.imported:
+            return
+        p = self.workspace.project
+        dialog = StarterDialog(key, self.workspace.element_store, p.name, set(unsupported_kinds(p)), self)
+        if dialog.exec() != QDialog.Accepted or not dialog.saved:
+            return
+        if self.regenerate(quiet=True):
+            self.toast(f"Added {len(dialog.saved)} things to your mod. Press Play to try them!", "success", 4200)
+        self._refresh_elements(select=dialog.saved[0].name)
 
     def add_element(self, kind: str) -> None:
         if not self.workspace:
@@ -698,6 +759,7 @@ class MainWindow(QMainWindow):
         element = self._selected_element()
         if not (self.workspace and element):
             return
+        self.tutorial_flags.add("gave")
         full = element.full_id if isinstance(element, imported_content.FoundThing) else (
             f"{self.workspace.project.mod_id}:{element.name}")
         if element.type == "sound":
