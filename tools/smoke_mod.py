@@ -261,6 +261,8 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     count = "count:1" if versions.features(mc)["components"] else "Count:1b"
     checks = {
         "forceload add 0 0": "",
+        # Let the forced chunk finish loading, or mobs summoned into it are not found yet.
+        "#wait-load": "",
         "setblock 0 -50 0 smoke_mod:ruby_block": "Changed the block",
         "setblock 1 -50 0 smoke_mod:soft_dirt": "Changed the block",
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby",' + count + '}}': "Summoned",
@@ -297,12 +299,14 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "execute in smoke_mod:crystal_world run locate biome smoke_mod:crystal_meadow": "The nearest",
         "execute in smoke_mod:ember_world run locate biome smoke_mod:ember_grove": "The nearest",
         "execute in smoke_mod:dream_realm run locate biome smoke_mod:dream_realm_lands": "The nearest",
-        "summon minecraft:armor_stand 0 -45 0 {Tags:[\"traveller\"],NoGravity:1b}": "Summoned",
-        "summon minecraft:armor_stand 0 -45 0 {Tags:[\"nether_traveller\"],NoGravity:1b}": "Summoned",
+        "summon minecraft:pig 0 -45 0 {Tags:[\"traveller\"],Invulnerable:1b,NoAI:1b,PersistenceRequired:1b}":
+            "Summoned",
+        "summon minecraft:pig 0 -45 0 {Tags:[\"nether_traveller\"],Invulnerable:1b,NoAI:1b,PersistenceRequired:1b}":
+            "Summoned",
         "execute as @e[tag=traveller] run function smoke_mod:go/crystal_world": "",
         "execute as @e[tag=nether_traveller] run function smoke_mod:go/ember_world": "",
         # Mobs moved to another dimension arrive a moment later.
-        "#wait": "",
+        "#wait-travel": "",
         "execute in smoke_mod:crystal_world if entity @e[tag=traveller,x=0,y=0,z=0,distance=..500]": "Test passed",
         "execute in smoke_mod:ember_world if entity @e[tag=nether_traveller,x=0,y=0,z=0,distance=..500]":
             "Test passed",
@@ -313,7 +317,7 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:
         for command, expected in checks.items():
-            if command == "#wait":
+            if command.startswith("#wait"):
                 time.sleep(3)
                 continue
             reply = rcon.command(command)
