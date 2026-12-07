@@ -136,6 +136,7 @@ class MainWindow(QMainWindow):
         more.addAction("Rebuild project files", lambda: self.regenerate(quiet=False))
         more.addAction("Translations…", self.open_translations)
         more.addAction("Health check…", self.open_health_check)
+        more.addAction("Port to another version…", self.open_port)
         more.addSeparator()
         more.addAction("Connect an AI helper…", self.open_connect_ai)
         self.content.btn_more.setMenu(more)
@@ -372,6 +373,19 @@ class MainWindow(QMainWindow):
                                 "Use Rebuild project files when you are back online.")
         finally:
             self.unsetCursor()
+
+    def open_port(self) -> None:
+        if not self.workspace:
+            return
+        if self.workspace.project.imported:
+            self.toast("Imported mods keep their own build files, so the studio cannot port them yet.", "info", 4500)
+            return
+        from modstudio.ui.port_dialog import PortDialog
+
+        dialog = PortDialog(self.workspace, self.settings, self)
+        if dialog.exec() and dialog.ported_root:
+            if self._confirm("Ported", f"The copy is ready in {dialog.ported_root}. Open it now?"):
+                self.open_workspace(dialog.ported_root)
 
     def open_health_check(self) -> None:
         if self.workspace and not self.workspace.project.imported:
