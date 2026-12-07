@@ -153,6 +153,13 @@ def _draw(p: QPainter, name: str) -> None:  # noqa: C901 - one branch per icon
         p.drawRoundedRect(QRectF(3, 4.5, 18, 15), 2.5, 2.5)
         p.drawPath(_path([(7, 9.5), (10, 12), (7, 14.5)]))
         p.drawLine(QPointF(12, 15), QPointF(16.5, 15))
+    elif name == "close":
+        p.drawLine(QPointF(7, 7), QPointF(17, 17))
+        p.drawLine(QPointF(17, 7), QPointF(7, 17))
+    elif name == "code":
+        p.drawPath(_path([(8, 6.5), (3, 12), (8, 17.5)]))
+        p.drawPath(_path([(16, 6.5), (21, 12), (16, 17.5)]))
+        p.drawLine(QPointF(13.5, 4.5), QPointF(10.5, 19.5))
     elif name == "trash":
         p.drawLine(QPointF(4, 6.5), QPointF(20, 6.5))
         p.drawPath(_path([(9.5, 6.5), (9.5, 3.8), (14.5, 3.8), (14.5, 6.5)]))
@@ -217,4 +224,4 @@ def icon(name: str, color: str = "#eef0fa", size: int = 20) -> QIcon:
 ICON_NAMES = ("home", "cube", "play", "rocket", "puzzle", "sparkle", "gear", "plus", "folder", "import", "item",
               "block", "recipe", "sound", "event", "screen", "packet", "mixin", "ore", "stop", "refresh", "bolt",
               "save", "help", "java", "users", "terminal", "trash", "edit", "check", "warning", "search", "back",
-              "next", "external", "hammer", "flame")
+              "next", "external", "hammer", "flame", "code", "close")

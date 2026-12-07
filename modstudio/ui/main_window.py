@@ -18,23 +18,25 @@ from PySide6.QtWidgets import (
 )
 
 from modstudio import __version__
-from modstudio.core import bbmodel, gradle_wrapper, importer, jdk, jdwp, launcher
+from modstudio.core import bbmodel, gradle_wrapper, imported_content, importer, jdk, jdwp, launcher
 from modstudio.core.elements import Element, ElementError
 from modstudio.core.git_snapshots import Snapshots
 from modstudio.core.launcher import CLIENT1, CLIENT2, GAME_INSTANCES, INSTANCES, SERVER
 from modstudio.core.loadout import Loadout
 from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
-from modstudio.core.versions import gradle_java, required_java
+from modstudio.core.versions import features, gradle_java, required_java
 from modstudio.core.workspace import PROJECT_FILE, Workspace, unsupported_kinds
 from modstudio.ui import theme, widgets
 from modstudio.ui.add_dialog import AddDialog
 from modstudio.ui.ai_dialogs import ConnectAiDialog, CrashDialog
 from modstudio.ui.data_dialogs import RecipeDialog, SoundDialog
+from modstudio.ui.code_editor import CodePage
 from modstudio.ui.designer_dialogs import MixinDialog, OreDialog, PacketDialog
 from modstudio.ui.element_dialog import ElementDialog
 from modstudio.ui.event_editor import EventEditor
 from modstudio.ui.import_dialog import ImportDialog
+from modstudio.ui.imported_dialog import ImportedThingDialog
 from modstudio.ui.java_setup import ensure_java
 from modstudio.ui.mods_dialog import ModsDialog
 from modstudio.ui.new_project_dialog import NewProjectDialog
@@ -51,7 +53,7 @@ QUICK_COMMANDS = [
     ("Survival", ["gamemode survival @a"]),
     ("Reload data", ["reload"]),
 ]
-HOME, CONTENT, PLAY, SHARE = range(4)
+HOME, CONTENT, CODE, PLAY, SHARE = range(5)
 
 
 class MainWindow(QMainWindow):
@@ -97,6 +99,7 @@ class MainWindow(QMainWindow):
         self.rail = NavRail()
         self.nav_home = self.rail.add("home", "Home")
         self.nav_content = self.rail.add("cube", "My Mod")
+        self.nav_code = self.rail.add("code", "Code")
         self.nav_play = self.rail.add("play", "Test")
         self.nav_share = self.rail.add("rocket", "Share")
         self.nav_settings = self.rail.add("gear", "Settings", bottom=True)
@@ -130,6 +133,9 @@ class MainWindow(QMainWindow):
         more.addSeparator()
         more.addAction("Connect an AI helper…", self.open_connect_ai)
         self.content.btn_more.setMenu(more)
+
+        self.code = CodePage()
+        self.code.saved.connect(self._code_saved)
 
         self.play = PlayPage()
         self.consoles = self.play.consoles
@@ -175,7 +181,7 @@ class MainWindow(QMainWindow):
         self.share.ai.connect(self.open_connect_ai)
 
         self.pages = AnimatedStack()
-        for page in (self.home, self.content, self.play, self.share):
+        for page in (self.home, self.content, self.code, self.play, self.share):
             self.pages.addWidget(page)
 
         central = QWidget()
@@ -190,7 +196,8 @@ class MainWindow(QMainWindow):
         for keys, slot in (("Ctrl+N", self.new_project), ("Ctrl+O", self.open_project_dialog),
                            ("Ctrl+,", self.open_settings), ("F5", self.play_now),
                            ("Ctrl+1", lambda: self.go(HOME)), ("Ctrl+2", lambda: self.go(CONTENT)),
-                           ("Ctrl+3", lambda: self.go(PLAY)), ("Ctrl+4", lambda: self.go(SHARE))):
+                           ("Ctrl+3", lambda: self.go(CODE)), ("Ctrl+4", lambda: self.go(PLAY)),
+                           ("Ctrl+5", lambda: self.go(SHARE))):
             QShortcut(QKeySequence(keys), self, activated=slot)
 
     def go(self, page: int) -> None:
@@ -216,22 +223,25 @@ class MainWindow(QMainWindow):
 
     def _update_enabled(self) -> None:
         has = self.workspace is not None
-        for nav in (self.nav_content, self.nav_play, self.nav_share):
+        for nav in (self.nav_content, self.nav_code, self.nav_play, self.nav_share):
             nav.setEnabled(has)
         imported = bool(has and self.workspace.project.imported)
         for widget in (self.btn_build, self.btn_client1, self.btn_client2, self.btn_server, self.btn_pair,
                        self.btn_play, self.btn_reload, self.btn_swap, self.btn_checkpoint, self.btn_mark,
                        self.btn_revert, self.btn_revert_working, self.command_input, self.btn_crash):
             widget.setEnabled(has)
-        self.btn_add.setEnabled(has and not imported)
+        self.btn_add.setEnabled(has)
         if has and not importer.supports(self.workspace.root, "runClient2"):
             self.btn_client2.setEnabled(False)
             self.btn_pair.setEnabled(False)
             self.btn_client2.setToolTip("This imported mod's build has no second player run.")
         selected = has and self.elements_list.currentItem() is not None
-        for widget in (self.btn_edit_element, self.btn_delete_element):
-            widget.setEnabled(selected)
         element = self._selected_element() if selected else None
+        self.btn_edit_element.setEnabled(selected)
+        # In an imported mod only recipes are plain files the studio can delete safely.
+        self.btn_delete_element.setEnabled(selected and (not imported or element.type == "recipe"))
+        self.btn_delete_element.setToolTip("Items and blocks of an imported mod are removed in its code."
+                                           if imported and element and element.type != "recipe" else "")
         self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore"))
         if element:
             name = element.display_name or element.name
@@ -282,6 +292,13 @@ class MainWindow(QMainWindow):
         self.open_workspace(Path(folder))
 
     def open_workspace(self, root: Path, go_to: int | None = CONTENT) -> None:
+        if self.code.unsaved() and self.workspace and Path(root) != self.workspace.root:
+            answer = QMessageBox.question(self, "Unsaved changes", "Save the files you changed in the code editor "
+                                          "first?", QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+            if answer == QMessageBox.Cancel:
+                return
+            if answer == QMessageBox.Save:
+                self.code.save_all()
         if self.processes.running_keys():
             if not self._confirm("Switch project", "Stop the running game and open another project?"):
                 return
@@ -298,6 +315,7 @@ class MainWindow(QMainWindow):
         self.settings.save()
         self._built_once = (root / "build").is_dir()
         self.content.set_project(p, required_java(p.mc_version))
+        self.code.set_project(root, p.imported)
         self.setWindowTitle(f"{p.name} · Minecraft Mod Studio {__version__}")
         if p.imported:
             importer.write_support_files(root, p.run_style)  # older imports, moved folders
@@ -395,7 +413,9 @@ class MainWindow(QMainWindow):
         thumbs = {}
         for element in elements:
             if element.type in ("item", "block"):
-                pm = widgets.pixel_art(store.texture_for(element.name), 32)
+                texture = element.texture if isinstance(element, imported_content.FoundThing) else (
+                    store.texture_for(element.name))
+                pm = widgets.pixel_art(texture, 32) if texture else None
                 if pm is None:  # no texture chosen yet: the same placeholder the game shows
                     from PySide6.QtGui import QPixmap
 
@@ -412,8 +432,11 @@ class MainWindow(QMainWindow):
             self.elements_list.clear()
             return
         try:
-            elements = self.workspace.element_store.load_all()
-        except ElementError as exc:
+            if self.workspace.project.imported:
+                elements = imported_content.scan(self.workspace.root, self.workspace.project.mod_id)
+            else:
+                elements = self.workspace.element_store.load_all()
+        except (ElementError, OSError) as exc:
             self.consoles.append("build", f"[studio] {exc}\n")
             elements = []
         order = {kind: i for i, kind in enumerate(KINDS)}
@@ -427,8 +450,9 @@ class MainWindow(QMainWindow):
         if not self.workspace:
             return
         if self.workspace.project.imported:
-            self.content.set_banner("This is your own mod, imported. Build it, play it and find crashes on the "
-                                    "Test page.", "Go to Test", lambda: self.go(PLAY), "play", theme.ACCENT_2)
+            self.content.set_banner("These are the items, blocks and recipes found in your mod. Double-click one to "
+                                    "change its name, picture or recipe. Everything else is on the Code page.",
+                                    "Open code", lambda: self.go(CODE), "code", theme.ACCENT_2)
         elif not elements:
             self.content.set_banner("Step 1: add something to your mod. An item is the easiest place to start.",
                                     "Add an item", lambda: self.add_element("item"), "item", theme.AMBER)
@@ -444,7 +468,7 @@ class MainWindow(QMainWindow):
 
     def _empty_clicked(self) -> None:
         if self.workspace and self.workspace.project.imported:
-            self.go(PLAY)
+            self.go(CODE)
         else:
             self.add_element("item")
 
@@ -514,20 +538,89 @@ class MainWindow(QMainWindow):
         return reasons
 
     def add_dialog(self) -> None:
-        if not self.workspace or self.workspace.project.imported:
+        if not self.workspace:
             return
-        dialog = AddDialog(self._unsupported_reasons(), self)
+        reasons = self._unsupported_reasons()
+        if self.workspace.project.imported:
+            reasons = {kind: "In an imported mod, add this in your code (Code page)." for kind in KINDS
+                       if kind != "recipe"}
+        dialog = AddDialog(reasons, self)
         if dialog.exec() == QDialog.Accepted and dialog.choice:
             self.add_element(dialog.choice)
 
     def add_element(self, kind: str) -> None:
-        if self.workspace and not self.workspace.project.imported:
-            self._open_element_dialog(kind, None)
+        if not self.workspace:
+            return
+        if self.workspace.project.imported:
+            if kind == "recipe":
+                self._edit_imported_recipe(None)
+            return
+        self._open_element_dialog(kind, None)
 
     def edit_element(self) -> None:
         element = self._selected_element()
-        if self.workspace and element:
+        if not (self.workspace and element):
+            return
+        if isinstance(element, imported_content.FoundThing):
+            self._edit_imported(element)
+        else:
             self._open_element_dialog(element.type, element)
+
+    # ------------------------------------------------------- imported mods
+    def open_code(self, path: Path, line: int | None = None) -> None:
+        self.go(CODE)
+        self.code.open_file(path, line)
+
+    def _edit_imported(self, thing: imported_content.FoundThing) -> None:
+        if thing.type == "recipe":
+            if thing.recipe is None:
+                self.toast("This recipe uses a special format, so it opens in the code editor.", "info")
+                self.open_code(thing.files[0])
+                return
+            self._edit_imported_recipe(thing)
+            return
+        dialog = ImportedThingDialog(self.workspace.root, thing, self.open_code, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.toast(f"Saved {thing.display_name}. Press Reload textures & recipes on the Test page to see it "
+                       "in a running game.", "success", 4200)
+            self._refresh_elements(select=thing.name)
+
+    def _edit_imported_recipe(self, thing: imported_content.FoundThing | None) -> None:
+        root = self.workspace.root
+        p = self.workspace.project
+        f = features(p.mc_version)
+        names = [t.full_id for t in imported_content.scan(root, p.mod_id) if t.type in ("item", "block")]
+
+        def save(recipe) -> None:
+            if thing is not None:
+                path = thing.files[0]
+            else:
+                folder = imported_content.recipe_folder(root, p.mod_id, f["plural_data"])
+                path = folder / f"{recipe.name}.json"
+                if path.exists():
+                    raise ValueError(f"There is already a recipe called {recipe.name}.")
+            imported_content.write_recipe(path, recipe, p.mod_id, f["recipe_style"])
+            self.code.reload_file(path)
+
+        dialog = RecipeDialog(None, names, thing.recipe if thing else None, self, saver=save,
+                              show_name=thing is None)
+        if dialog.exec() == QDialog.Accepted:
+            saved = dialog.recipe()
+            self.toast(("Recipe updated." if thing else "Recipe added.") + " Press Reload textures & recipes on "
+                       "the Test page to use it in a running game.", "success", 4200)
+            self._refresh_elements(select=thing.name if thing else saved.name)
+
+    def _code_saved(self, path: Path) -> None:
+        running = any(self.processes.is_running(i.key) for i in GAME_INSTANCES)
+        if path.suffix in (".java", ".kt"):
+            hint = " Press Apply code changes on the Test page to use it in the running game." if running else ""
+        elif "resources" in path.parts or "generated" in path.parts:
+            hint = " Press Reload textures & recipes on the Test page to see it." if running else ""
+            if self.workspace and self.workspace.project.imported:
+                self._refresh_elements()
+        else:
+            hint = ""
+        self.toast(f"Saved {path.name}.{hint}", "success")
 
     def _open_element_dialog(self, kind: str, element: Element | None) -> None:
         assert self.workspace
@@ -590,6 +683,12 @@ class MainWindow(QMainWindow):
         if not self._confirm("Delete", f"Delete {element.display_name or element.name}? "
                                        "(Save points on the Test page can bring it back.)"):
             return
+        if isinstance(element, imported_content.FoundThing):
+            if element.type == "recipe":
+                element.files[0].unlink(missing_ok=True)
+                self.toast(f"Deleted {element.display_name}.", "info")
+            self._refresh_elements()
+            return
         self.workspace.element_store.delete(element.name)
         if self.regenerate(quiet=True):
             self.toast(f"Deleted {element.display_name or element.name}.", "info")
@@ -599,7 +698,8 @@ class MainWindow(QMainWindow):
         element = self._selected_element()
         if not (self.workspace and element):
             return
-        full = f"{self.workspace.project.mod_id}:{element.name}"
+        full = element.full_id if isinstance(element, imported_content.FoundThing) else (
+            f"{self.workspace.project.mod_id}:{element.name}")
         if element.type == "sound":
             self.send_commands([f"execute as @a at @s run playsound {full} master @s"])
         elif element.type == "recipe":
@@ -909,6 +1009,15 @@ class MainWindow(QMainWindow):
 
     # ============================================================== closing
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if self.code.unsaved():
+            answer = QMessageBox.question(self, "Unsaved changes", "Some files in the code editor have unsaved "
+                                          "changes. Save them before quitting?",
+                                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+            if answer == QMessageBox.Cancel:
+                event.ignore()
+                return
+            if answer == QMessageBox.Save:
+                self.code.save_all()
         if self.processes.running_keys() and not self._confirm("Quit", "Stop the running game and quit?"):
             event.ignore()
             return

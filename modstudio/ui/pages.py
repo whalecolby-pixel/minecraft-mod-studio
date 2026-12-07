@@ -334,6 +334,7 @@ class ContentPage(QWidget):
         empty_layout = QVBoxLayout(self.empty)
         empty_layout.setContentsMargins(30, 34, 30, 34)
         empty_layout.setSpacing(10)
+        empty_layout.addStretch(1)
         empty_layout.addWidget(IconBadge("sparkle", theme.ACCENT, 64), 0, Qt.AlignHCenter)
         self.empty_title = label("Your mod is empty", "h2")
         self.empty_title.setAlignment(Qt.AlignCenter)
@@ -342,7 +343,9 @@ class ContentPage(QWidget):
         self.empty_text.setAlignment(Qt.AlignCenter)
         empty_layout.addWidget(self.empty_text)
         self.empty_button = button("Add your first item", None, "primary", "plus")
+        empty_layout.addSpacing(6)
         empty_layout.addWidget(self.empty_button, 0, Qt.AlignHCenter)
+        empty_layout.addStretch(1)
         layout.addWidget(self.empty, 1)
 
         actions = QHBoxLayout()
@@ -389,7 +392,9 @@ class ContentPage(QWidget):
             item.setData(Qt.UserRole, element)
             item.setData(Qt.UserRole + 1, thumbs.get(element.name))
             tip = f"{KINDS.get(element.type, ('', element.type))[1]}: {element.name}"
-            if element.type in ("item", "block"):
+            if getattr(element, "full_id", None):
+                tip = f"{KINDS.get(element.type, ('', element.type))[1]}: {element.full_id}"
+            elif element.type in ("item", "block"):
                 tip += f"\nCreative tab: {CREATIVE_TABS.get(element.creative_tab, element.creative_tab)}"
             item.setToolTip(tip)
             item.setSizeHint(ElementDelegate.SIZE)
@@ -400,18 +405,21 @@ class ContentPage(QWidget):
         self.elements_list.setVisible(not empty)
         self.empty.setVisible(empty)
         if imported:
-            self.empty_title.setText("This mod was imported")
-            self.empty_text.setText("Your own code stays exactly as you wrote it. The content editors work in mods "
-                                    "made in the studio; for this mod, use the Test page to build it, play it with "
-                                    "two players, reload changes and find crashes.")
-            self.empty_button.setText("Go to Test")
+            self.empty_title.setText("No items, blocks or recipes found yet")
+            self.empty_text.setText("The studio looks for them in your mod's language, model and recipe files. "
+                                    "Your code is on the Code page, where you can open and edit every file.")
+            self.empty_button.setText("Open code")
+            self.empty_button.setIcon(icons.icon("code", "#062016", 18))
         else:
             self.empty_title.setText("Your mod is empty")
             self.empty_text.setText("Click Add to make your first item. A ruby is a good start!")
             self.empty_button.setText("Add your first item")
+            self.empty_button.setIcon(icons.icon("plus", "#062016", 18))
+        present = {e.type for e in elements}
         for chip in self.filters.buttons():
-            chip.setVisible(not imported)
-        self.search.setVisible(not imported and not empty)
+            kinds = FILTERS[self.filters.id(chip)][2]
+            chip.setVisible(not empty and (kinds is None or bool(kinds & present) or not imported))
+        self.search.setVisible(not empty)
         self.apply_filter()
         if not empty:
             widgets.fade_in(self.elements_list, 220)

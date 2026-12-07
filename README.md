@@ -18,7 +18,12 @@ Each loader family is a template pack; more can be added without changing app co
 Quilt, NeoForge or Forge project (Loom or ModDevGradle). Your files are not changed: the
 studio adds its test runs through a Gradle init script and keeps its save points in a
 separate history, so you can build, run two clients and a server, hot-swap, add mods and
-explain crashes on your own project.
+explain crashes on your own project. **My Mod** lists the items, blocks and recipes found in
+its resources: change their names and pictures, edit and add recipes, and jump to the line
+of Java code that registers each one.
+
+**Code page:** every file of the mod in a tree, opened in tabs with syntax colours, line
+numbers, find (Ctrl+F) and save (Ctrl+S); pictures open big with Replace.
 
 **Make content** (My Mod page; each one is a JSON file in `elements/`, turned into code for
 the project's loader):
@@ -133,8 +138,8 @@ studio looks up the newest loader and API builds for it online, and remembers th
 ## Known limits
 
 - Packets need Minecraft 1.20.5 or newer.
-- Imported projects are built and tested as they are: the content editors (items, blocks,
-  recipes…) are for projects made in the studio.
+- In imported mods, new items and blocks are added in the mod's own code (Code page); the
+  studio edits names, pictures and recipes.
 - Forge projects do not support packets and mixins yet (the studio says so instead of
   generating code that would not build).
 - Event actions run as commands with full permission, at the event's position, as the player.
