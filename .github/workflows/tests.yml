@@ -45,6 +45,29 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python tools/check_java_download.py 21
 
+  # Imports mods the studio did not make (official example projects), checks that no
+  # file of theirs changed, builds them and runs the studio's test server run.
+  import-mod:
+    name: import (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: fabric example mod, url: "https://github.com/FabricMC/fabric-example-mod" }
+          - { name: neoforge 1.21.1 mdk, url: "https://github.com/NeoForgeMDKs/MDK-1.21.1-ModDevGradle" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - env:
+          MODSTUDIO_CACHE_DIR: ${{ runner.temp }}/studio-cache
+          MODSTUDIO_CONFIG_DIR: ${{ runner.temp }}/studio-config
+        run: python tools/smoke_import.py "${{ matrix.url }}" "$RUNNER_TEMP/imported"
+
   # Generates a sample mod with items, blocks, recipes, events, screens, ores (and
   # packets and mixins where the version supports them) for representative Minecraft
   # versions of every era, builds it with Java downloaded by the studio itself, starts

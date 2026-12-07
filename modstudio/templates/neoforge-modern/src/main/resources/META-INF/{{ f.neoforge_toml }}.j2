@@ -12,14 +12,14 @@ description={{ description | tojson }}
 
 [[dependencies.{{ mod_id }}]]
     modId="neoforge"
-    {{ 'type="required"' if f.payloads else "mandatory=true" }}
+    type="required"
     versionRange="[{{ lv.neoforge }},)"
     ordering="NONE"
     side="BOTH"
 
 [[dependencies.{{ mod_id }}]]
     modId="minecraft"
-    {{ 'type="required"' if f.payloads else "mandatory=true" }}
+    type="required"
     versionRange="[{{ mc_version }}]"
     ordering="NONE"
     side="BOTH"

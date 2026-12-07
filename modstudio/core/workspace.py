@@ -37,9 +37,15 @@ class Project:
     description: str = ""
     loader_versions: dict = field(default_factory=dict)
     schema: int = 1
+    # Imported mods: the studio never rewrites their files (see importer.py).
+    imported: bool = False
+    run_style: str = ""
+    imported_main_class: str = ""
 
     @property
     def main_class(self) -> str:
+        if self.imported and self.imported_main_class:
+            return self.imported_main_class
         return "".join(part.capitalize() for part in self.mod_id.split("_")) + "Mod"
 
     @property
@@ -50,7 +56,7 @@ class Project:
         problems = []
         if not MODID_RE.match(self.mod_id):
             problems.append("Mod ID must be 2-64 characters: lowercase letters, digits and _, starting with a letter.")
-        if not re.match(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$", self.package):
+        if not self.imported and not re.match(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$", self.package):
             problems.append("Package must look like com.example.mymod (lowercase, at least two parts).")
         if not self.name.strip():
             problems.append("Display name is required.")
@@ -185,11 +191,40 @@ class Workspace:
             gradle_wrapper.install_wrapper(root, gradle_version, wrapper_jar)
         return workspace
 
+    @classmethod
+    def import_existing(cls, info, settings: Settings, accept_eula: bool = False) -> "Workspace":
+        """Turn a mod someone already made into a studio project, without changing its files."""
+        from modstudio.core import importer
+
+        project = Project(mod_id=info.mod_id, name=info.name or info.mod_id, package=info.package,
+                          mc_version=info.mc_version, loader=info.loader, version=info.version or "0.1.0",
+                          authors=list(info.authors), description=info.description, imported=True,
+                          run_style=info.run_style, imported_main_class=info.main_class)
+        problems = [p for p in project.validate()]
+        if info.missing:
+            problems.append("Could not work out the " + ", ".join(info.missing) + ".")
+        if problems:
+            raise ValueError("\n".join(problems))
+        root = Path(info.root)
+        workspace = cls(root, project)
+        workspace.save()
+        importer.write_support_files(root, project.run_style)
+        workspace.provision_run_dirs(settings, accept_eula)
+        if not (root / "gradle" / "wrapper" / "gradle-wrapper.properties").exists():
+            gradle_wrapper.install_wrapper(root, "9.4.0")
+        return workspace
+
     def regenerate(self, settings: Settings) -> RenderReport:
         """Re-render every template and every element. Protected regions in existing files are kept.
 
         Raises ElementError (before writing anything) if an element file is broken.
+        Imported mods only get the studio's own support files.
         """
+        if self.project.imported:
+            from modstudio.core import importer
+
+            importer.write_support_files(self.root, self.project.run_style)
+            return RenderReport()
         store = self.element_store
         elements = store.load_all()
         context = template_context(self.project, settings, elements)

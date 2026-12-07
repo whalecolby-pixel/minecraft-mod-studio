@@ -48,7 +48,7 @@ def probe_jdk(jdk_home: Path) -> dict | None:
     return {"major": major, "vendor": vendor_text, "vm": vm_text, "jbr": is_jbr}
 
 
-def jdk_for_minecraft(settings: Settings, mc_version: str) -> tuple[int, Path]:
+def jdk_for_minecraft(settings: Settings, mc_version: str, imported: bool = False) -> tuple[int, Path]:
     """Pick the Java home for a Minecraft version.
 
     Order: a path set in Settings, then the studio's own downloaded Java, then JAVA_HOME
@@ -57,7 +57,7 @@ def jdk_for_minecraft(settings: Settings, mc_version: str) -> tuple[int, Path]:
     """
     from modstudio.core import java_installer
 
-    major = gradle_java(mc_version)
+    major = gradle_java(mc_version, imported)
     configured = settings.jdk_paths.get(str(major), "").strip()
     if configured and java_executable(Path(configured)).exists():
         return major, Path(configured)
@@ -76,12 +76,12 @@ def jdk_for_minecraft(settings: Settings, mc_version: str) -> tuple[int, Path]:
     )
 
 
-def ensure_java(settings: Settings, mc_version: str, progress=None) -> tuple[int, Path]:
+def ensure_java(settings: Settings, mc_version: str, progress=None, imported: bool = False) -> tuple[int, Path]:
     """Like jdk_for_minecraft, but downloads the right Java when it is missing."""
     from modstudio.core import java_installer
 
     try:
-        return jdk_for_minecraft(settings, mc_version)
+        return jdk_for_minecraft(settings, mc_version, imported)
     except JdkNotConfigured as exc:
         home = java_installer.install_java(exc.major, progress)
         return exc.major, home

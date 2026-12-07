@@ -25,7 +25,7 @@ from modstudio.core.elements import (
 from modstudio.core.designers import NODE_SPECS, TRIGGERS
 from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
-from modstudio.core.versions import LOADER_LABELS, get_loader_versions
+from modstudio.core.versions import LOADER_LABELS, required_java
 from modstudio.core.workspace import Workspace
 
 LOG_DIR = ".modstudio/logs"
@@ -72,6 +72,9 @@ def create_server(project_root: Path) -> MCPServer:
             return None
 
     def _save(element) -> None:
+        if workspace.project.imported:
+            raise ToolError("This is an imported mod: the studio's content editors only work in projects made in "
+                            "the studio. Edit the mod's source files with write_file instead.")
         store = workspace.element_store
         try:
             store.save(element, old_name=element.name if store.path_for(element.name).exists() else None)
@@ -83,7 +86,7 @@ def create_server(project_root: Path) -> MCPServer:
         """Mod id, name, package, Minecraft version, loader, Java version and folder of the open project."""
         p = workspace.project
         return {"mod_id": p.mod_id, "name": p.name, "package": p.package, "mc_version": p.mc_version,
-                "loader": p.loader, "java": get_loader_versions(p.mc_version, p.loader).java,
+                "loader": p.loader, "java": required_java(p.mc_version), "imported": p.imported,
                 "version": p.version, "folder": str(root), "main_class": f"{p.package}.{p.main_class}"}
 
     @server.tool()
@@ -210,8 +213,9 @@ def create_server(project_root: Path) -> MCPServer:
         """Run Gradle (default task: build) and return whether it worked plus the last 120 lines of output.
         The first build downloads Minecraft and can take several minutes."""
         try:
-            _major, java_home = jdk.jdk_for_minecraft(settings, workspace.project.mc_version)
-        except jdk.JdkNotConfigured as exc:
+            _major, java_home = jdk.ensure_java(settings, workspace.project.mc_version,
+                                                imported=workspace.project.imported)
+        except Exception as exc:  # noqa: BLE001 - e.g. Java could not be downloaded
             raise ToolError(str(exc)) from exc
         argv = launcher.gradle_command(root, tasks.split(), settings, debug=False)
         env = {**os.environ, "JAVA_HOME": str(java_home), "TERM": "dumb"}

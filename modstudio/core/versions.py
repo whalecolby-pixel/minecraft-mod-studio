@@ -43,11 +43,14 @@ def is_unobfuscated(mc_version: str) -> bool:
     return parse_mc_version(mc_version)[0] >= 26
 
 
-def gradle_java(mc_version: str) -> int:
+def gradle_java(mc_version: str, imported: bool = False) -> int:
     """Java the studio runs Gradle (and the Fabric test game) with.
 
     Today's build plugins need Java 21 or newer to run, so 1.20.1-1.20.4 projects run Gradle on
-    Java 21 and still compile for Java 17 (``options.release``)."""
+    Java 21 and still compile for Java 17 (``options.release``). Imported mods for versions
+    older than the studio's own templates get the Java their Minecraft version shipped with."""
+    if imported and not is_supported(mc_version):
+        return required_java(mc_version)
     return max(required_java(mc_version), 21)
 
 
@@ -116,6 +119,8 @@ def features(mc_version: str) -> dict:
         # 1.21.11+ Identifier.fromNamespaceAndPath.
         "rl_class": "Identifier" if v >= (1, 21, 11) else "ResourceLocation",
         "rl_constructor": v < (1, 21, 0),
+        # NeoForge 21.6+: sending from the client goes through ClientPacketDistributor.
+        "client_packet_distributor": v >= (1, 21, 6),
         # NeoForge moved its metadata file to neoforge.mods.toml in 1.20.5.
         "neoforge_toml": "neoforge.mods.toml" if v >= (1, 20, 5) else "mods.toml",
         # Resource/data pack format for pack.mcmeta (Forge needs one).

@@ -53,7 +53,11 @@ def gradle_command(
 
     ``join`` is a ``host:port`` the clients connect to on start (Minecraft's quick play).
     """
-    return [*gradlew_command(workspace), *tasks, "--console=plain", *studio_properties(settings, debug, jbr, join)]
+    from modstudio.core import importer  # imported mods: the studio's runs come from an init script
+
+    tasks = importer.map_tasks(workspace, tasks)
+    return [*gradlew_command(workspace), *importer.init_script_args(workspace), *tasks, "--console=plain",
+            *studio_properties(settings, debug, jbr, join)]
 
 
 def join_address(settings: Settings) -> str:

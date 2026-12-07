@@ -1,0 +1,261 @@
+"""Colours, fonts and the application style sheet.
+
+A deep blue-violet dark theme with a bright green-to-cyan accent, and one colour per kind of
+mod content so items, blocks, recipes and the rest are easy to tell apart at a glance.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+from PySide6.QtWidgets import QApplication
+
+from modstudio.core.paths import DATA_DIR
+
+# ----------------------------------------------------------------- colours
+BG = "#11121b"          # window
+RAIL = "#0b0c13"        # navigation rail
+SURFACE = "#1a1c2b"     # cards
+SURFACE_2 = "#22253a"   # inputs, hovered cards
+SURFACE_3 = "#2b2f49"   # pressed / selected
+BORDER = "#2e3250"
+TEXT = "#eef0fa"
+MUTED = "#9da3c4"
+FAINT = "#6b7194"
+
+ACCENT = "#2ee59d"      # green
+ACCENT_2 = "#22c3ee"    # cyan
+ACCENT_DARK = "#0f5f45"
+PURPLE = "#8b7bff"
+PINK = "#ff6fb1"
+AMBER = "#ffbf47"
+RED = "#ff5c7a"
+BLUE = "#4f9dff"
+
+# One colour (and a friendly name) per kind of content.
+KIND_COLORS = {
+    "item": "#ffbf47",
+    "block": "#4f9dff",
+    "recipe": "#ff9a5c",
+    "sound": "#ff6fb1",
+    "ore": "#2ee59d",
+    "event": "#ffe066",
+    "screen": "#8b7bff",
+    "packet": "#22c3ee",
+    "mixin": "#ff5c7a",
+}
+
+FONT_FAMILY = "Inter"
+MONO_FAMILY = "JetBrains Mono"
+
+
+def mix(a: str, b: str, t: float) -> str:
+    """Blend two #rrggbb colours (t=0 -> a, t=1 -> b)."""
+    ca, cb = QColor(a), QColor(b)
+    r = round(ca.red() + (cb.red() - ca.red()) * t)
+    g = round(ca.green() + (cb.green() - ca.green()) * t)
+    bl = round(ca.blue() + (cb.blue() - ca.blue()) * t)
+    return f"#{r:02x}{g:02x}{bl:02x}"
+
+
+def alpha(color: str, a: float) -> str:
+    c = QColor(color)
+    return f"rgba({c.red()}, {c.green()}, {c.blue()}, {a:.2f})"
+
+
+def load_fonts() -> None:
+    fonts = DATA_DIR / "fonts"
+    if fonts.is_dir():
+        for path in sorted(fonts.glob("*.otf")):
+            QFontDatabase.addApplicationFont(str(path))
+
+
+STYLE_SHEET = f"""
+* {{
+    font-family: "{FONT_FAMILY}", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    font-size: 10pt;
+    color: {TEXT};
+    outline: none;
+}}
+QMainWindow, QDialog {{ background: {BG}; }}
+QWidget#page, QScrollArea#page, QWidget#pageBody {{ background: {BG}; }}
+QScrollArea {{ background: transparent; border: none; }}
+QScrollArea > QWidget > QWidget {{ background: transparent; }}
+QLabel {{ background: transparent; }}
+QLabel#h1 {{ font-size: 22pt; font-weight: 700; }}
+QLabel#h2 {{ font-size: 14pt; font-weight: 650; }}
+QLabel#h3 {{ font-size: 11pt; font-weight: 600; }}
+QLabel#muted {{ color: {MUTED}; }}
+QLabel#faint {{ color: {FAINT}; font-size: 9pt; }}
+
+QToolTip {{
+    background: {SURFACE_2}; color: {TEXT}; border: 1px solid {BORDER};
+    border-radius: 8px; padding: 6px 8px;
+}}
+
+/* --------------------------------------------------------------- buttons */
+QPushButton, QToolButton {{
+    background: {SURFACE_2};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    padding: 8px 16px;
+    font-weight: 600;
+}}
+QPushButton:hover, QToolButton:hover {{ background: {SURFACE_3}; border-color: {mix(BORDER, ACCENT, 0.45)}; }}
+QPushButton:pressed, QToolButton:pressed {{ background: {mix(SURFACE_3, BG, 0.4)}; }}
+QPushButton:disabled, QToolButton:disabled {{ color: {FAINT}; background: {mix(SURFACE, BG, 0.5)}; border-color: {SURFACE_2}; }}
+QPushButton#primary {{
+    color: #062016;
+    border: none;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT}, stop:1 {ACCENT_2});
+}}
+QPushButton#primary:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {mix(ACCENT, '#ffffff', 0.18)}, stop:1 {mix(ACCENT_2, '#ffffff', 0.18)});
+}}
+QPushButton#primary:pressed {{ background: {mix(ACCENT, BG, 0.25)}; }}
+QPushButton#primary:disabled {{ background: {mix(ACCENT_DARK, BG, 0.4)}; color: {mix(ACCENT, BG, 0.5)}; }}
+QPushButton#big {{ padding: 12px 22px; font-size: 11pt; border-radius: 12px; }}
+QPushButton#danger {{ background: {alpha(RED, 0.14)}; border-color: {alpha(RED, 0.45)}; color: {mix(RED, '#ffffff', 0.25)}; }}
+QPushButton#danger:hover {{ background: {alpha(RED, 0.25)}; }}
+QPushButton#ghost {{ background: transparent; border-color: transparent; color: {MUTED}; }}
+QPushButton#ghost:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
+QPushButton#link {{ background: transparent; border: none; color: {ACCENT_2}; padding: 2px 4px; }}
+QPushButton#link:hover {{ color: {mix(ACCENT_2, '#ffffff', 0.3)}; }}
+QPushButton#chip {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 15px;
+    padding: 5px 14px; font-weight: 600; color: {MUTED};
+}}
+QPushButton#chip:hover {{ color: {TEXT}; border-color: {mix(BORDER, ACCENT, 0.5)}; }}
+QPushButton#chip:checked {{ background: {alpha(ACCENT, 0.16)}; border-color: {ACCENT}; color: {ACCENT}; }}
+QPushButton::menu-indicator {{ width: 0px; image: none; }}
+
+/* ---------------------------------------------------------------- inputs */
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
+    background: {SURFACE_2};
+    border: 1px solid {BORDER};
+    border-radius: 9px;
+    padding: 7px 10px;
+    selection-background-color: {ACCENT_DARK};
+    selection-color: {TEXT};
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
+    border: 1px solid {ACCENT};
+}}
+QLineEdit:disabled, QComboBox:disabled {{ color: {FAINT}; }}
+QComboBox::drop-down {{ border: none; width: 26px; }}
+QComboBox::down-arrow {{
+    width: 0; height: 0;
+    border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid {MUTED};
+    margin-right: 10px;
+}}
+QComboBox QAbstractItemView {{
+    background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px;
+    selection-background-color: {SURFACE_3};
+}}
+QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+    width: 18px; border: none; background: transparent;
+}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent;
+    border-bottom: 5px solid {MUTED};
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent;
+    border-top: 5px solid {MUTED};
+}}
+QCheckBox, QRadioButton {{ spacing: 9px; background: transparent; }}
+QCheckBox::indicator, QRadioButton::indicator {{
+    width: 18px; height: 18px; border-radius: 6px; border: 1px solid {BORDER}; background: {SURFACE_2};
+}}
+QRadioButton::indicator {{ border-radius: 9px; }}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {ACCENT}; }}
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT}, stop:1 {ACCENT_2}); border-color: {ACCENT};
+}}
+
+/* ---------------------------------------------------------- containers */
+QFrame#card {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 16px; }}
+QFrame#cardFlat {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
+QFrame#hero {{
+    border: none; border-radius: 20px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 {mix(PURPLE, BG, 0.35)}, stop:0.55 {mix(ACCENT_2, BG, 0.55)}, stop:1 {mix(ACCENT, BG, 0.45)});
+}}
+QFrame#banner {{
+    border-radius: 14px; border: 1px solid {alpha(ACCENT, 0.35)};
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {alpha(ACCENT, 0.14)}, stop:1 {alpha(ACCENT_2, 0.06)});
+}}
+QFrame#warn {{ border-radius: 12px; border: 1px solid {alpha(AMBER, 0.45)}; background: {alpha(AMBER, 0.10)}; }}
+QFrame#divider {{ background: {BORDER}; max-height: 1px; min-height: 1px; border: none; }}
+QGroupBox {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px;
+    margin-top: 22px; padding: 14px 12px 10px 12px; font-weight: 600;
+}}
+QGroupBox::title {{ subcontrol-origin: margin; left: 14px; top: 2px; padding: 0 4px; color: {MUTED}; }}
+
+QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 12px; background: {SURFACE}; top: -1px; }}
+QTabBar::tab {{
+    background: transparent; color: {MUTED}; padding: 8px 16px; margin-right: 4px;
+    border-top-left-radius: 10px; border-top-right-radius: 10px; font-weight: 600;
+}}
+QTabBar::tab:hover {{ color: {TEXT}; background: {SURFACE}; }}
+QTabBar::tab:selected {{ color: {TEXT}; background: {SURFACE}; border: 1px solid {BORDER}; border-bottom: none; }}
+
+QListWidget, QTreeWidget, QTableWidget {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; padding: 4px;
+}}
+QListWidget::item, QTreeWidget::item {{ padding: 7px 8px; border-radius: 8px; }}
+QListWidget::item:hover, QTreeWidget::item:hover {{ background: {SURFACE_2}; }}
+QListWidget::item:selected, QTreeWidget::item:selected {{ background: {alpha(ACCENT, 0.18)}; color: {TEXT}; }}
+QHeaderView::section {{ background: {SURFACE_2}; border: none; padding: 6px; color: {MUTED}; font-weight: 600; }}
+
+QPlainTextEdit#console {{
+    font-family: "{MONO_FAMILY}", "DejaVu Sans Mono", Consolas, Menlo, monospace; font-size: 9pt;
+    background: #0a0b12; border: 1px solid {BORDER}; border-radius: 12px; padding: 8px; color: #c9cee6;
+}}
+
+QMenu {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 10px; padding: 6px; }}
+QMenu::item {{ padding: 8px 18px; border-radius: 7px; }}
+QMenu::item:selected {{ background: {SURFACE_3}; }}
+QMenu::separator {{ height: 1px; background: {BORDER}; margin: 5px 8px; }}
+
+QProgressBar {{
+    background: {SURFACE_2}; border: none; border-radius: 6px; height: 12px; text-align: center; color: transparent;
+}}
+QProgressBar::chunk {{
+    border-radius: 6px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {ACCENT}, stop:1 {ACCENT_2});
+}}
+
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {SURFACE_3}; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical:hover {{ background: {mix(SURFACE_3, ACCENT, 0.3)}; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: {SURFACE_3}; border-radius: 4px; min-width: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QSplitter::handle {{ background: transparent; }}
+QDialogButtonBox QPushButton {{ min-width: 90px; }}
+QGraphicsView {{ background: #0e0f17; border: 1px solid {BORDER}; border-radius: 12px; }}
+"""
+
+
+def apply(app: QApplication) -> None:
+    load_fonts()
+    app.setStyle("Fusion")
+    font = QFont(FONT_FAMILY, 10)
+    font.setStyleStrategy(QFont.PreferAntialias)
+    app.setFont(font)
+    palette = QPalette()
+    for role, color in (
+        (QPalette.Window, BG), (QPalette.WindowText, TEXT), (QPalette.Base, SURFACE_2),
+        (QPalette.AlternateBase, SURFACE), (QPalette.ToolTipBase, SURFACE_2), (QPalette.ToolTipText, TEXT),
+        (QPalette.Text, TEXT), (QPalette.Button, SURFACE_2), (QPalette.ButtonText, TEXT),
+        (QPalette.BrightText, RED), (QPalette.Highlight, ACCENT_DARK), (QPalette.HighlightedText, TEXT),
+        (QPalette.Link, ACCENT_2), (QPalette.PlaceholderText, FAINT),
+    ):
+        palette.setColor(role, QColor(color))
+    palette.setColor(QPalette.Disabled, QPalette.Text, QColor(FAINT))
+    palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(FAINT))
+    palette.setColor(QPalette.Disabled, QPalette.WindowText, QColor(FAINT))
+    app.setPalette(palette)
+    app.setStyleSheet(STYLE_SHEET)
