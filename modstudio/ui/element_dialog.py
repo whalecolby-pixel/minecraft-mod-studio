@@ -14,11 +14,23 @@ from PySide6.QtWidgets import (
 )
 
 from modstudio.core import bbmodel
+from modstudio.core.item_java import DEFAULT_STATS, TOOL_KINDS, TOOL_TIERS
 from modstudio.core.elements import (
     CREATIVE_TABS, RARITIES, SOUNDS, TOOL_LEVELS, TOOLS, BlockElement, Element, ElementError, ElementStore,
-    ItemElement, placeholder_png,
+    ItemElement, default_texture, placeholder_png,
 )
 from modstudio.ui.model_preview import DisplayDialog, default_model
+
+ITEM_KIND_LABELS = [
+    ("plain", "Plain item (gem, ingot, dust...)"),
+    ("sword", "Sword"),
+    ("pickaxe", "Pickaxe"),
+    ("axe", "Axe"),
+    ("shovel", "Shovel"),
+    ("food", "Food"),
+]
+TIER_LABELS = {"wood": "Wood", "stone": "Stone", "iron": "Iron", "gold": "Gold", "diamond": "Diamond",
+               "netherite": "Netherite"}
 
 # name -> (hardness, resistance, sound, tool, tool_level, requires_tool)
 BLOCK_PRESETS = {
@@ -116,6 +128,52 @@ class ElementDialog(QDialog):
             pform.addRow("Rarity (name colour)", self.rarity)
             pform.addRow("", self.fire)
             layout.addWidget(props)
+
+            self.item_kind = QComboBox()
+            for key, text in ITEM_KIND_LABELS:
+                self.item_kind.addItem(text, key)
+            self.item_kind.setCurrentIndex(max(0, self.item_kind.findData(getattr(e, "item_kind", "plain"))))
+            self.tier = QComboBox()
+            for key in TOOL_TIERS:
+                self.tier.addItem(TIER_LABELS[key], key)
+            self.tier.setCurrentIndex(max(0, self.tier.findData(e.tool_tier)))
+            self.tier.setToolTip("The material sets how long the tool lasts, how fast it mines and which ores it "
+                                 "can break, just like vanilla tools.")
+            self.damage = QDoubleSpinBox()
+            self.damage.setRange(0, 100)
+            self.damage.setSingleStep(0.5)
+            self.damage.setValue(float(e.attack_damage))
+            self.damage.setToolTip("Extra damage on top of the material's own bonus. A vanilla sword uses 3.")
+            self.speed = QDoubleSpinBox()
+            self.speed.setRange(-4, 10)
+            self.speed.setSingleStep(0.1)
+            self.speed.setValue(float(e.attack_speed))
+            self.speed.setToolTip("Lower is slower. A vanilla sword uses -2.4, an axe about -3.1.")
+            self.nutrition = QSpinBox()
+            self.nutrition.setRange(0, 20)
+            self.nutrition.setValue(int(e.nutrition))
+            self.nutrition.setToolTip("Half drumsticks of hunger filled. Bread fills 5, steak 8.")
+            self.saturation = QDoubleSpinBox()
+            self.saturation.setRange(0, 5)
+            self.saturation.setSingleStep(0.1)
+            self.saturation.setValue(float(e.saturation))
+            self.saturation.setToolTip("How long you stay full. Bread is 0.6, golden carrot 1.2.")
+            self.always_edible = QCheckBox("Can be eaten even when not hungry (like golden apples)")
+            self.always_edible.setChecked(bool(e.always_edible))
+
+            kind_box = QGroupBox("What kind of item is it?")
+            kform = QFormLayout(kind_box)
+            kform.addRow("Kind", self.item_kind)
+            self.tool_rows = [("Material", self.tier), ("Attack damage", self.damage), ("Attack speed", self.speed)]
+            self.food_rows = [("Food points", self.nutrition), ("Saturation", self.saturation),
+                              ("", self.always_edible)]
+            for text, widget in self.tool_rows + self.food_rows:
+                kform.addRow(text, widget)
+            self.kind_form = kform
+            layout.insertWidget(layout.indexOf(props), kind_box)
+            self._last_kind = self.item_kind.currentData()
+            self.item_kind.currentIndexChanged.connect(self._kind_changed)
+            self._show_kind_rows()
         else:
             self.preset = QComboBox()
             self.preset.addItems(BLOCK_PRESETS)
@@ -188,7 +246,8 @@ class ElementDialog(QDialog):
         self.model_source = e.model_source
         self.model_note = QLabel()
         self.model_note.setWordWrap(True)
-        import_button = QPushButton("Import Blockbench model…")
+        import_button = QPushButton("Import model…")
+        import_button.setToolTip("Import a Blockbench .bbmodel or an exported Java model .json")
         import_button.clicked.connect(self._choose_model)
         self.preview_button = QPushButton("Preview && positions…")
         self.preview_button.clicked.connect(self._preview)
@@ -368,19 +427,46 @@ class ElementDialog(QDialog):
             image.load(str(self.store.texture_for(self.original.name)))
             note = "Current texture"
         else:
-            image.loadFromData(placeholder_png(self.name.text() or "new", self.kind))
+            if hasattr(self, "item_kind"):
+                draft = ItemElement(self.name.text() or "new", "", item_kind=self.item_kind.currentData())
+                image.loadFromData(default_texture(draft))
+            else:
+                image.loadFromData(placeholder_png(self.name.text() or "new", self.kind))
             note = "Placeholder. Pick a 16x16 PNG (any square size works)."
         if not image.isNull() and (image.width() != image.height()):
             note += "  ⚠ Not square: Minecraft expects a square texture."
         self.preview.setPixmap(QPixmap.fromImage(image).scaled(64, 64, Qt.KeepAspectRatio, Qt.FastTransformation))
         self.texture_note.setText(note)
 
+    def _show_kind_rows(self) -> None:
+        kind = self.item_kind.currentData()
+        for _, widget in self.tool_rows:
+            self.kind_form.setRowVisible(widget, kind in TOOL_KINDS)
+        for _, widget in self.food_rows:
+            self.kind_form.setRowVisible(widget, kind == "food")
+        # Tools wear out, so they never stack.
+        self.stack.setEnabled(kind not in TOOL_KINDS)
+
+    def _kind_changed(self) -> None:
+        kind = self.item_kind.currentData()
+        if kind in TOOL_KINDS and kind != self._last_kind:
+            damage, speed = DEFAULT_STATS[kind]
+            self.damage.setValue(damage)
+            self.speed.setValue(speed)
+        self._last_kind = kind
+        self._show_kind_rows()
+        self._show_texture()
+
     def element(self) -> Element:
         common = dict(name=self.name.text().strip(), display_name=self.display_name.text().strip(),
                       creative_tab=self.tab.currentData())
         if self.kind == "item":
             return ItemElement(**common, stack_size=self.stack.value(), rarity=self.rarity.currentText(),
-                               fire_resistant=self.fire.isChecked(), model_source=self.model_source)
+                               fire_resistant=self.fire.isChecked(), model_source=self.model_source,
+                               item_kind=self.item_kind.currentData(), tool_tier=self.tier.currentData(),
+                               attack_damage=round(self.damage.value(), 2), attack_speed=round(self.speed.value(), 2),
+                               nutrition=self.nutrition.value(), saturation=round(self.saturation.value(), 2),
+                               always_edible=self.always_edible.isChecked())
         return BlockElement(**common, hardness=round(self.hardness.value(), 2),
                             resistance=round(self.resistance.value(), 2), sound=self.sound.currentText(),
                             tool=self.tool.currentText(), tool_level=self.tool_level.currentText(),

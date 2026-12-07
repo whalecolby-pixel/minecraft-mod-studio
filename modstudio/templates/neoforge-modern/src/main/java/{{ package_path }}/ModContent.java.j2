@@ -15,6 +15,7 @@ import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+{{ item_imports(items) }}
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.registries.DeferredBlock;
@@ -60,15 +61,14 @@ public final class ModContent {
 {% endfor %}
 {% for i in items %}
 {% if unobfuscated %}
-    public static final DeferredItem<Item> {{ i.name | upper }} = ITEMS.registerSimpleItem("{{ i.name }}",
-            p -> p{{ java.item_props(i) }});
+    public static final DeferredItem<Item> {{ i.name | upper }} = ITEMS.registerItem("{{ i.name }}",
+            p -> {{ item_new(i, "p" ~ item_props(i)) }});
 {% elif f.set_id %}
     public static final DeferredItem<Item> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
-            registryName -> new Item(new Item.Properties()
-                    .setId(ResourceKey.create(Registries.ITEM, registryName)){{ java.item_props(i) }}));
+            registryName -> {{ item_new(i, "new Item.Properties().setId(ResourceKey.create(Registries.ITEM, registryName))" ~ item_props(i)) }});
 {% else %}
     public static final DeferredItem<Item> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
-            () -> new Item(new Item.Properties(){{ java.item_props(i) }}));
+            () -> {{ item_new(i, "new Item.Properties()" ~ item_props(i)) }});
 {% endif %}
 {% endfor %}
 {% if mod_tab_elements %}

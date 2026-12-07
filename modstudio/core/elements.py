@@ -104,6 +104,14 @@ class ItemElement(Element):
     fire_resistant: bool = False
     # The Blockbench file the custom model was imported from (watched for changes).
     model_source: str = ""
+    # plain, sword, pickaxe, axe, shovel or food (see core/item_java.py).
+    item_kind: str = "plain"
+    tool_tier: str = "iron"
+    attack_damage: float = 3.0
+    attack_speed: float = -2.4
+    nutrition: int = 4
+    saturation: float = 0.3
+    always_edible: bool = False
     type: str = "item"
 
     kind_label = "Item"
@@ -117,6 +125,21 @@ class ItemElement(Element):
             problems.append("Stack size must be between 1 and 99.")
         if self.rarity not in RARITIES:
             problems.append(f"Rarity must be one of {', '.join(RARITIES)}.")
+        from .item_java import ITEM_KINDS, TOOL_TIERS
+        if self.item_kind not in ITEM_KINDS:
+            problems.append(f"Item kind must be one of {', '.join(ITEM_KINDS)}.")
+        if self.item_kind in ("sword", "pickaxe", "axe", "shovel"):
+            if self.tool_tier not in TOOL_TIERS:
+                problems.append(f"Tool material must be one of {', '.join(TOOL_TIERS)}.")
+            if not 0 <= float(self.attack_damage) <= 100:
+                problems.append("Attack damage must be between 0 and 100.")
+            if not -4 <= float(self.attack_speed) <= 10:
+                problems.append("Attack speed must be between -4 and 10 (swords are -2.4).")
+        if self.item_kind == "food":
+            if not 0 <= int(self.nutrition) <= 20:
+                problems.append("Food points must be between 0 and 20 (bread is 5).")
+            if not 0 <= float(self.saturation) <= 5:
+                problems.append("Saturation must be between 0 and 5 (bread is 0.6).")
         return problems
 
 
@@ -534,3 +557,12 @@ def placeholder_png(name: str, kind: str) -> bytes:
 # from_json and ElementStore know them.
 import modstudio.core.designers  # noqa: E402,F401
 import modstudio.core.data_elements  # noqa: E402,F401
+
+
+def default_texture(element: Element) -> bytes:
+    """The picture an element gets before someone picks or paints one."""
+    kind = getattr(element, "item_kind", "plain")
+    if element.type == "item" and kind in ("sword", "pickaxe", "axe", "shovel", "food"):
+        from modstudio.core import pixel_art
+        return pixel_art.picture(kind, "#d94a6a" if kind == "food" else "#9fb7c9")
+    return placeholder_png(element.name, element.type)

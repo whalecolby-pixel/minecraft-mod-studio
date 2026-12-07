@@ -141,11 +141,50 @@ def _guide_book(name: str, word: str, color: str, mod: str) -> Made:
     return [(book, pixel_art.picture("book", color)), (screen, None), (event, None), (recipe, None)]
 
 
+def _tool_set(name: str, word: str, color: str, _mod: str) -> Made:
+    """A sword, pickaxe, axe and shovel made from ``name`` (and that material, if the mod lacks it)."""
+    title = word.strip().title()
+    material = ItemElement(name, title)
+    material.reuse_if_exists = True
+    made: Made = [(material, pixel_art.picture("gem", color))]
+    shapes = {
+        "sword": ([" # ", " # ", " | "], 4.0, -2.4),
+        "pickaxe": (["###", " | ", " | "], 1.0, -2.8),
+        "axe": (["##", "#|", " |"], 6.0, -3.1),
+        "shovel": (["#", "|", "|"], 1.5, -3.0),
+    }
+    for kind, (pattern, damage, speed) in shapes.items():
+        tool = ItemElement(f"{name}_{kind}", f"{title} {kind.title()}", item_kind=kind, tool_tier="diamond",
+                           attack_damage=damage, attack_speed=speed)
+        made.append((tool, pixel_art.picture(kind, color)))
+        made.append((RecipeElement(f"{name}_{kind}_recipe", "", recipe_type="shaped", pattern=pattern,
+                                   key={"#": name, "|": "minecraft:stick"}, result=tool.name), None))
+    return made
+
+
+def _food(name: str, word: str, color: str, _mod: str) -> Made:
+    food = ItemElement(name, word.strip().title(), item_kind="food", nutrition=6, saturation=0.8)
+    recipe = RecipeElement(f"{name}_recipe", "", recipe_type="shapeless",
+                           ingredients=["minecraft:apple", "minecraft:sugar", "minecraft:wheat"], result=name)
+    cooked = ItemElement(f"cooked_{name}", f"Cooked {word.strip().title()}", item_kind="food", nutrition=10,
+                         saturation=1.2, always_edible=True, rarity="uncommon")
+    smelt = RecipeElement(f"cooked_{name}_from_smelting", "", recipe_type="smelting", ingredients=[name],
+                          result=cooked.name, experience=0.35)
+    return [(food, pixel_art.picture("food", color)), (recipe, None),
+            (cooked, pixel_art.picture("food", pixel_art.rgb_to_hex(pixel_art.mix(pixel_art.hex_to_rgb(color),
+                                                                                (120, 60, 20), 0.45)))),
+            (smelt, None)]
+
+
 STARTERS: dict[str, Starter] = {s.key: s for s in (
     Starter("gem", "A new gem and its ore", "A gem, its ore, a storage block, recipes and ore veins underground.", "ore", "Gem name", "Ruby", "#e0245e",
             ("item", "block", "recipe", "ore"), _ore_set),
     Starter("metal", "A new metal", "An ingot, an ore to smelt, a storage block, recipes and ore veins.",
             "hammer", "Metal name", "Tin", "#9fb7c9", ("item", "block", "recipe", "ore"), _metal_set),
+    Starter("tools", "A new sword and tools", "A sword, pickaxe, axe and shovel with their crafting recipes.",
+            "hammer", "Material name", "Ruby", "#e0245e", ("item", "recipe"), _tool_set),
+    Starter("food", "A new food", "Something tasty to eat, a recipe, and a cooked version from the furnace.",
+            "sparkle", "Food name", "Berry Pie", "#d94a6a", ("item", "recipe"), _food),
     Starter("lamp", "A glowing lamp", "A bright block that lights up the area, with a recipe.",
             "bolt", "Lamp colour word", "Sky", "#5ec8ff", ("block", "recipe"), _lamp),
     Starter("lucky", "A lucky block", "Break it for a surprise: diamonds, gold, or a zombie!",
@@ -171,7 +210,11 @@ def build(key: str, word: str, color: str, mod_name: str = "my mod") -> Made:
 
 def add_to(store: ElementStore, made: Made) -> list[Element]:
     """Save everything, or nothing if any name is taken or invalid."""
-    existing = {e.name for e in store.load_all()}
+    existing = {e.name: e for e in store.load_all()}
+    # Some starters build on something the mod may already have (tools from an existing gem).
+    made = [(e, p) for e, p in made
+            if not (getattr(e, "reuse_if_exists", False) and e.name in existing
+                    and existing[e.name].type == e.type)]
     names = [e.name for e, _p in made]
     assert len(set(names)) == len(names), names
     taken = [n for n in names if n in existing]

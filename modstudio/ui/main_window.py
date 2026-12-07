@@ -496,10 +496,10 @@ class MainWindow(QMainWindow):
                 if pm is None:  # no texture chosen yet: the same placeholder the game shows
                     from PySide6.QtGui import QPixmap
 
-                    from modstudio.core.elements import placeholder_png
+                    from modstudio.core.elements import default_texture
 
                     raw = QPixmap()
-                    raw.loadFromData(placeholder_png(element.name, element.type))
+                    raw.loadFromData(default_texture(element))
                     pm = raw.scaled(32, 32, Qt.KeepAspectRatio, Qt.FastTransformation)
                 thumbs[element.name] = pm
         return thumbs
@@ -840,6 +840,8 @@ class MainWindow(QMainWindow):
             self.send_commands([f"advancement grant @a only {full}"])
         else:
             count = 64 if element.type == "block" else getattr(element, "stack_size", 64)
+            if getattr(element, "item_kind", "plain") in ("sword", "pickaxe", "axe", "shovel"):
+                count = 1
             self.send_commands([f"give @a {full} {count}"])
 
     # ================================================================ running

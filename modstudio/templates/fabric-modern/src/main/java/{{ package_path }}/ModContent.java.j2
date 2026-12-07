@@ -17,6 +17,8 @@ import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import java.util.function.Function;
+{{ item_imports(items) }}
 
 // <protected-region id="content-imports">
 // </protected-region>
@@ -44,7 +46,7 @@ public final class ModContent {
 {% endfor %}
 {% for i in items %}
     public static final Item {{ i.name | upper }} = registerItem("{{ i.name }}",
-            new Item.Properties().stacksTo({{ i.stack_size }}).rarity(Rarity.{{ i.rarity | upper }}){% if i.fire_resistant %}.fireResistant(){% endif %});
+            p -> {{ item_new(i, "p") }}, new Item.Properties(){{ item_props(i) }});
 {% endfor %}
 {% if mod_tab_elements %}
 
@@ -80,9 +82,9 @@ public final class ModContent {
         return Identifier.fromNamespaceAndPath({{ main_class }}.MOD_ID, name);
     }
 
-    private static Item registerItem(String name, Item.Properties properties) {
+    private static Item registerItem(String name, Function<Item.Properties, Item> factory, Item.Properties properties) {
         ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id(name));
-        return Registry.register(BuiltInRegistries.ITEM, key, new Item(properties.setId(key)));
+        return Registry.register(BuiltInRegistries.ITEM, key, factory.apply(properties.setId(key)));
     }
 
     private static Block registerBlock(String name, BlockBehaviour.Properties properties) {

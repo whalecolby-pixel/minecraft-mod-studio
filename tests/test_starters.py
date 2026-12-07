@@ -30,3 +30,12 @@ def test_starter_names_follow_the_word(tmp_path):
     made = starters.build("gem", "Moon Stone", "#aabbcc")
     names = [e.name for e, _ in made]
     assert "moon_stone" in names and "moon_stone_ore" in names and "moon_stone_block" in names
+
+
+def test_tool_set_reuses_an_existing_material(tmp_path):
+    store = ElementStore(tmp_path)
+    starters.add_to(store, starters.build("gem", "Ruby", "#e0245e"))
+    saved = starters.add_to(store, starters.build("tools", "Ruby", "#e0245e"))
+    names = {e.name for e in saved}
+    assert "ruby" not in names
+    assert {"ruby_sword", "ruby_pickaxe", "ruby_axe", "ruby_shovel"} <= names

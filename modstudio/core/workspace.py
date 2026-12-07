@@ -9,8 +9,10 @@ from pathlib import Path
 
 from modstudio.core import gradle_wrapper
 from modstudio.core import bbmodel
+from modstudio.core import item_java
 from modstudio.core.elements import (
-    BlockElement, Element, ElementError, ElementStore, ItemElement, RecipeElement, SoundElement, placeholder_png,
+    BlockElement, Element, ElementError, ElementStore, ItemElement, RecipeElement, SoundElement, default_texture,
+    placeholder_png,
 )
 from modstudio.core.generator import RenderReport, pack_manifest, pack_name, render_element, render_pack
 from modstudio.core.settings import Settings
@@ -111,6 +113,10 @@ def template_context(project: Project, settings: Settings, elements: list[Elemen
         "f": mcversions.features(project.mc_version),
         "dirs": mcversions.data_dirs(project.mc_version),
         "rl": lambda namespace, path: mcversions.identifier_java(project.mc_version, namespace, path),
+        "item_props": lambda item: item_java.props_suffix(item, project.mc_version),
+        "item_new": lambda item, props: item_java.new_item(item, props, project.mc_version),
+        "item_imports": lambda items: "\n".join(item_java.imports(items, project.mc_version)),
+        "item_model_parent": item_java.model_parent,
         "authors": project.authors,
         "description": project.description,
         "settings": settings,
@@ -271,7 +277,7 @@ class Workspace:
             return []
         folder = assets / "textures" / ("block" if element.type == "block" else "item")
         source = store.texture_for(element.name)
-        data = source.read_bytes() if source.exists() else placeholder_png(element.name, element.type)
+        data = source.read_bytes() if source.exists() else default_texture(element)
         written = [_copy_if_changed(data, folder / f"{element.name}.png")]
         if element.custom_model:
             for extra in store.extra_textures(element.name):

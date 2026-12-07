@@ -60,6 +60,15 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     store = ws.element_store
     store.save(ItemElement("ruby", "Ruby", creative_tab="ingredients", rarity="rare", fire_resistant=True))
     store.save(ItemElement("ruby_dust", "Ruby Dust", stack_size=16))
+    store.save(ItemElement("ruby_sword", "Ruby Sword", item_kind="sword", tool_tier="diamond", attack_damage=4))
+    store.save(ItemElement("ruby_pickaxe", "Ruby Pickaxe", item_kind="pickaxe", tool_tier="iron",
+                           attack_damage=1, attack_speed=-2.8))
+    store.save(ItemElement("ruby_axe", "Ruby Axe", item_kind="axe", tool_tier="stone", attack_damage=7,
+                           attack_speed=-3.2))
+    store.save(ItemElement("ruby_shovel", "Ruby Shovel", item_kind="shovel", tool_tier="gold",
+                           attack_damage=1.5, attack_speed=-3.0))
+    store.save(ItemElement("ruby_apple", "Ruby Apple", item_kind="food", nutrition=6, saturation=1.2,
+                           always_edible=True, rarity="uncommon"))
     store.save(BlockElement("ruby_block", "Block of Ruby", tool_level="iron", light_level=7))
     store.save(BlockElement("soft_dirt", "Soft Dirt", tool="shovel", requires_tool=False, sound="gravel",
                             creative_tab="natural_blocks", drops="item", drop_item="ruby_dust", drop_min=1,
@@ -137,7 +146,8 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     from modstudio.core import starters
 
     for key, word in (("gem", "Smoky Quartz"), ("metal", "Tin"), ("lamp", "Sky"), ("lucky", "Lucky"),
-                      ("welcome", "Hello from the smoke test!"), ("guide", "Survival")):
+                      ("welcome", "Hello from the smoke test!"), ("guide", "Survival"),
+                      ("tools", "Smoky Quartz"), ("food", "Berry Pie")):
         starters.add_to(store, starters.build(key, word, starters.STARTERS[key].default_color, "Smoke"))
     ws.regenerate(settings)
 
@@ -190,6 +200,11 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "place feature smoke_mod:tin_ore_generation 0 -57 0": "Placed",
         "recipe give @a smoke_mod:tin_ingot_from_smelting": "",
         "loot spawn 0 -45 0 loot smoke_mod:chests/treasure": "Dropped",
+        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_sword",' + count + '}}': "Summoned",
+        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_apple",' + count + '}}': "Summoned",
+        "setblock 5 -50 0 smoke_mod:ruby_block": "Changed the block",
+        # The studio-made iron pickaxe is the right tool for a block that needs iron.
+        "loot spawn 0 -45 0 mine 5 -50 0 smoke_mod:ruby_pickaxe": "Dropped 1",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:

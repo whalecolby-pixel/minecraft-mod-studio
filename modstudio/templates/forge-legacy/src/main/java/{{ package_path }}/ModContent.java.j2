@@ -12,6 +12,7 @@ import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+{{ item_imports(items) }}
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -42,7 +43,7 @@ public final class ModContent {
 {% endfor %}
 {% for i in items %}
     public static final RegistryObject<Item> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
-            () -> new Item(new Item.Properties(){{ java.item_props(i) }}));
+            () -> {{ item_new(i, "new Item.Properties()" ~ item_props(i)) }});
 {% endfor %}
 {% if mod_tab_elements %}
 
