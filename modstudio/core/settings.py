@@ -35,6 +35,11 @@ class Settings:
     default_workspace_root: str = str(Path.home() / "ModStudioProjects")
     recent_projects: list[str] = field(default_factory=list)
     curseforge_api_key: str = ""
+    # The person's own GitHub token, for backups (see core/backup.py).
+    github_token: str = ""
+    # Upload tokens for publishing (see core/publish.py).
+    modrinth_token: str = ""
+    curseforge_upload_token: str = ""
     # Optional: lets "Ask Claude" explain crashes (else ANTHROPIC_API_KEY is used).
     anthropic_api_key: str = ""
     # The app's own look: "dark" or "light", and an accent from ui.theme.ACCENTS.

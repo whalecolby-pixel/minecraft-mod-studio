@@ -30,6 +30,7 @@ from modstudio.core.workspace import PROJECT_FILE, Workspace, unsupported_kinds
 from modstudio.ui import theme, widgets
 from modstudio.ui.add_dialog import AddDialog
 from modstudio.ui.ai_dialogs import ConnectAiDialog, CrashDialog
+from modstudio.ui.background import run_in_background
 from modstudio.ui.data_dialogs import RecipeDialog, SoundDialog
 from modstudio.ui.code_editor import CodePage
 from modstudio.ui.designer_dialogs import MixinDialog, OreDialog, PacketDialog
@@ -112,6 +113,7 @@ class MainWindow(QMainWindow):
         self.home.new_project.connect(self.new_project)
         self.home.open_project.connect(self.open_project_dialog)
         self.home.import_project.connect(self.import_project)
+        self.home.restore_project.connect(self.restore_project)
         self.home.open_recent.connect(lambda path: self.open_workspace(Path(path)))
 
         self.content = ContentPage()
@@ -136,6 +138,7 @@ class MainWindow(QMainWindow):
         more.addAction("Rebuild project files", lambda: self.regenerate(quiet=False))
         more.addAction("Translations…", self.open_translations)
         more.addAction("Health check…", self.open_health_check)
+        more.addAction("Back up to GitHub…", self.open_backup)
         more.addAction("Port to another version…", self.open_port)
         more.addSeparator()
         more.addAction("Connect an AI helper…", self.open_connect_ai)
@@ -188,6 +191,8 @@ class MainWindow(QMainWindow):
         self.share.ai.connect(self.open_connect_ai)
         self.share.add_card("recipe", "Translations", "Give your items and blocks names in other languages, all "
                             "in one table.", theme.PINK, self.open_translations)
+        self.share.add_card("save", "Back up to GitHub", "Keep every save point in a private GitHub repository, "
+                            "safe even if this computer is not.", theme.ACCENT_2, self.open_backup)
         self.share.add_card("check", "Health check", "Is your mod fast, and does it work with JEI, Sodium and "
                             "other popular mods?", theme.ACCENT, self.open_health_check)
 
@@ -373,6 +378,31 @@ class MainWindow(QMainWindow):
                                 "Use Rebuild project files when you are back online.")
         finally:
             self.unsetCursor()
+
+    def open_backup(self) -> None:
+        if self.workspace and self.snapshots:
+            from modstudio.ui.backup_dialog import BackupDialog
+
+            BackupDialog(self).exec()
+
+    def restore_project(self) -> None:
+        from modstudio.ui.backup_dialog import RestoreDialog
+
+        dialog = RestoreDialog(self.settings, self)
+        if dialog.exec() and dialog.restored:
+            self.open_workspace(dialog.restored)
+
+    def _auto_backup(self) -> None:
+        """Push save points to GitHub in the background when the mod has auto backup on."""
+        p = self.workspace.project if self.workspace else None
+        if not (p and p.auto_backup and p.backup_repo and self.settings.github_token and self.snapshots):
+            return
+        from modstudio.core import backup
+
+        snapshots, token, repo = self.snapshots, self.settings.github_token, p.backup_repo
+        run_in_background(lambda: backup.push(snapshots, token, repo),
+                          lambda _r: self.toast("Backed up to GitHub.", "success", 2200),
+                          lambda exc: self.toast(f"GitHub backup failed: {exc}", "warning", 6000))
 
     def open_port(self) -> None:
         if not self.workspace:
@@ -1202,12 +1232,15 @@ class MainWindow(QMainWindow):
         sha = self.snapshots.save_checkpoint(message.strip() or None)
         self.toast("Saved." if sha else "Nothing changed since the last save point.", "success" if sha else "info")
         self._refresh_history()
+        if sha:
+            self._auto_backup()
 
     def mark_working(self) -> None:
         if self.snapshots:
             self.snapshots.mark_working()
             self.toast("Marked as working. You can always come back to this version.", "success")
             self._refresh_history()
+            self._auto_backup()
 
     def _confirm(self, title: str, text: str) -> bool:
         return QMessageBox.question(self, title, text) == QMessageBox.Yes

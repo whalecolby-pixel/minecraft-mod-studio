@@ -43,6 +43,12 @@ class Project:
     imported: bool = False
     run_style: str = ""
     imported_main_class: str = ""
+    # GitHub backup: "owner/name" of the private repository, and whether save points push to it.
+    backup_repo: str = ""
+    auto_backup: bool = False
+    # Publishing: the Modrinth project id/slug and CurseForge project id this mod uploads to.
+    modrinth_project: str = ""
+    curseforge_project: str = ""
 
     @property
     def main_class(self) -> str:

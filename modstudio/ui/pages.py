@@ -70,6 +70,7 @@ class HomePage(QWidget):
     new_project = Signal()
     open_project = Signal()
     import_project = Signal()
+    restore_project = Signal()
     open_recent = Signal(str)
     start_tutorial = Signal(str)
 
@@ -104,7 +105,10 @@ class HomePage(QWidget):
         self.btn_import.setMinimumHeight(44)
         self.btn_open = button("Open", self.open_project.emit, "", "folder", tip="Open a Mod Studio project folder")
         self.btn_open.setMinimumHeight(44)
-        for b in (self.btn_new, self.btn_import, self.btn_open):
+        self.btn_restore = button("From GitHub", self.restore_project.emit, "ghost", "",
+                                  tip="Get a mod back from a GitHub backup")
+        self.btn_restore.setMinimumHeight(44)
+        for b in (self.btn_new, self.btn_import, self.btn_open, self.btn_restore):
             row.addWidget(b)
         row.addStretch(1)
         words.addLayout(row)
