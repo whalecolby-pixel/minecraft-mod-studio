@@ -54,7 +54,11 @@ public class {{ el.class_name }} extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
         int left = left();
         int top = top();
-        graphics.renderOutline(left - 1, top - 1, PANEL_WIDTH + 2, PANEL_HEIGHT + 2, 0xFFFFFFFF);
+        // Panel border (four thin boxes: works the same on every Minecraft version).
+        graphics.fill(left - 1, top - 1, left + PANEL_WIDTH + 1, top, 0xFFFFFFFF);
+        graphics.fill(left - 1, top + PANEL_HEIGHT, left + PANEL_WIDTH + 1, top + PANEL_HEIGHT + 1, 0xFFFFFFFF);
+        graphics.fill(left - 1, top, left, top + PANEL_HEIGHT, 0xFFFFFFFF);
+        graphics.fill(left + PANEL_WIDTH, top, left + PANEL_WIDTH + 1, top + PANEL_HEIGHT, 0xFFFFFFFF);
 {% for w in el.java_widgets() %}
 {% if w.type == "box" %}
         graphics.fill(left + {{ w.x }}, top + {{ w.y }}, left + {{ w.x + w.w }}, top + {{ w.y + w.h }}, {{ w.argb }});

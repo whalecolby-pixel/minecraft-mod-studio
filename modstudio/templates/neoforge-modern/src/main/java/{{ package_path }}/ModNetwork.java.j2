@@ -1,3 +1,4 @@
+{% if f.payloads %}
 package {{ package }};
 
 import net.minecraft.server.level.ServerPlayer;
@@ -54,3 +55,4 @@ public final class ModNetwork {
     // <protected-region id="members">
     // </protected-region>
 }
+{% endif %}

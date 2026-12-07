@@ -19,7 +19,7 @@ def test_unobfuscated():
 
 def test_catalog_has_fabric_26():
     assert "26.1.1" in versions.minecraft_versions()
-    assert versions.loaders_for("26.1.1") == ["fabric"]
+    assert versions.loaders_for("26.1.1") == ["fabric", "forge", "neoforge", "quilt"]
     lv = versions.get_loader_versions("26.1.1", "fabric")
     assert lv.java == 25 and lv.unobfuscated and lv.gradle.startswith("9.")
 
@@ -33,7 +33,29 @@ def test_user_overrides_merge():
 
 def test_unknown_loader():
     with pytest.raises(KeyError):
-        versions.get_loader_versions("26.1.1", "forge")
+        versions.get_loader_versions("1.21.1", "forge")
+    with pytest.raises(KeyError):
+        versions.get_loader_versions("1.19.2", "fabric")
+
+
+def test_version_list_and_readiness():
+    names = versions.minecraft_versions()
+    assert names[0] == "26.1.2" and "1.20.1" in names and "1.19.4" not in names
+    assert versions.loaders_for("1.20.1") == ["fabric", "forge"]
+    assert versions.loaders_for("1.20.4") == ["fabric", "neoforge"]
+    assert versions.is_ready("26.1.2", "forge")
+    assert not versions.is_ready("1.20.1", "fabric")
+    assert versions.get_loader_versions("1.20.1", "fabric").missing == ["fabric_api"]
+
+
+def test_features():
+    f = versions.features("1.20.1")
+    assert f["plural_data"] and f["recipe_style"] == "old" and not f["payloads"] and f["rl_constructor"]
+    assert versions.features("1.21.1")["recipe_style"] == "object"
+    assert versions.features("1.21.4")["item_defs"] and versions.features("1.21.4")["set_id"]
+    assert versions.features("1.21.11")["rl_class"] == "Identifier"
+    assert versions.identifier_java("1.20.4", "a", "b") == "new ResourceLocation(a, b)"
+    assert versions.gradle_java("1.20.1") == 21 and versions.gradle_java("26.1") == 25
 
 
 def test_neoforge_and_forge_pickers():
@@ -51,3 +73,4 @@ def test_every_catalog_loader_has_a_pack():
 
     assert versions.loaders_for("26.1.2") == ["fabric", "forge", "neoforge", "quilt"]
     assert versions.loaders_for("1.21.1") == ["fabric", "neoforge"]
+    assert versions.is_ready("1.21.1", "neoforge")

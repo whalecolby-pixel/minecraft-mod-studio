@@ -14,6 +14,7 @@ from modstudio.core.elements import (
 )
 from modstudio.core.generator import RenderReport, pack_manifest, pack_name, render_element, render_pack
 from modstudio.core.settings import Settings
+from modstudio.core import versions as mcversions
 from modstudio.core.versions import get_loader_versions
 
 PROJECT_FILE = "modstudio.json"
@@ -101,10 +102,22 @@ def template_context(project: Project, settings: Settings, elements: list[Elemen
         "lv": lv,
         "java_version": versions.java,
         "unobfuscated": versions.unobfuscated,
+        "f": mcversions.features(project.mc_version),
+        "dirs": mcversions.data_dirs(project.mc_version),
+        "rl": lambda namespace, path: mcversions.identifier_java(project.mc_version, namespace, path),
         "authors": project.authors,
         "description": project.description,
         "settings": settings,
     }
+
+
+def unsupported_kinds(project: "Project") -> set[str]:
+    """Element types this project's loader and Minecraft version cannot generate."""
+    pack = pack_name(project.loader, mcversions.is_unobfuscated(project.mc_version))
+    kinds = set(pack_manifest(pack).get("unsupported", []))
+    if not mcversions.features(project.mc_version)["payloads"]:
+        kinds.add("packet")
+    return kinds
 
 
 def check_pack_support(pack: str, elements: list[Element], project: Project) -> None:
@@ -114,7 +127,7 @@ def check_pack_support(pack: str, elements: list[Element], project: Project) -> 
     for element in elements:
         if element.type == "event":
             problems += [f"{element.name}.json: {p}" for p in element.validate(screens)]
-    unsupported = set(pack_manifest(pack).get("unsupported", []))
+    unsupported = set(pack_manifest(pack).get("unsupported", [])) | unsupported_kinds(project)
     kinds = sorted({e.kind_label for e in elements if e.type in unsupported})
     if kinds:
         problems.append(f"{', '.join(kinds)} elements are not supported for {project.loader} {project.mc_version} "

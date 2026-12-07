@@ -170,8 +170,8 @@ class BlockElement(Element):
                 problems.append("Drop amount must be 0 to 64, with the minimum not above the maximum.")
         return problems
 
-    def loot_table(self, mod_id: str) -> dict:
-        """The block's loot table (same format on 1.21.1 and 26.1)."""
+    def loot_table(self, mod_id: str, components: bool = True) -> dict:
+        """The block's loot table. ``components`` is False before 1.20.5 (older silk touch check)."""
         if self.drops == "nothing":
             return {"type": "minecraft:block", "pools": []}
         own = {"type": "minecraft:item", "name": f"{mod_id}:{self.name}"}
@@ -189,8 +189,12 @@ class BlockElement(Element):
         functions.append({"function": "minecraft:explosion_decay"})
         drop = {"type": "minecraft:item", "name": full_id(self.drop_item, mod_id), "functions": functions}
         if self.silk_touch:
-            silk = {"condition": "minecraft:match_tool", "predicate": {"predicates": {"minecraft:enchantments": [
-                {"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}]}}}
+            if components:
+                silk = {"condition": "minecraft:match_tool", "predicate": {"predicates": {"minecraft:enchantments": [
+                    {"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}]}}}
+            else:
+                silk = {"condition": "minecraft:match_tool", "predicate": {"enchantments": [
+                    {"enchantment": "minecraft:silk_touch", "levels": {"min": 1}}]}}
             entry = {"type": "minecraft:alternatives", "children": [{**own, "conditions": [silk]}, drop]}
         else:
             entry = drop
@@ -262,17 +266,29 @@ class RecipeElement(Element):
             return [v for k, v in self.key.items() if k in symbols]
         return list(self.ingredients)
 
-    def recipe_json(self, mod_id: str, legacy: bool) -> dict:
-        """The recipe file. ``legacy`` (1.21.1) writes ingredients as {"item": ...}/{"tag": ...}."""
+    def recipe_json(self, mod_id: str, style: str | bool = "string") -> dict:
+        """The recipe file in one of three formats.
+
+        ``"string"`` (1.21.2+): ingredients are "id" or "#tag" strings, result {"id", "count"}.
+        ``"object"`` (1.20.5-1.21.1): ingredients are {"item": ...}/{"tag": ...}, result {"id", "count"}.
+        ``"old"`` (1.20.1-1.20.4): object ingredients, result {"item", "count"}, cooking and
+        stonecutting results are plain ids. ``True``/``False`` mean "object"/"string".
+        """
+        if isinstance(style, bool):
+            style = "object" if style else "string"
 
         def ing(item: str):
             item = full_id(item, mod_id)
-            if legacy:
+            if style != "string":
                 return {"tag": item[1:]} if item.startswith("#") else {"item": item}
             return item
 
         kind = self.recipe_type
-        result = {"id": full_id(self.result, mod_id), "count": int(self.count)}
+        result_id = full_id(self.result, mod_id)
+        if style == "old":
+            result: dict = {"item": result_id, "count": int(self.count)}
+        else:
+            result = {"id": result_id, "count": int(self.count)}
         data: dict = {"type": f"minecraft:{'crafting_' + kind if kind in ('shaped', 'shapeless') else kind}"}
         if kind == "shaped":
             symbols = {c for r in self.pattern for c in r}
@@ -281,9 +297,13 @@ class RecipeElement(Element):
         elif kind == "shapeless":
             data.update(category="misc", ingredients=[ing(i) for i in self.ingredients], result=result)
         elif kind == "stonecutting":
-            data.update(ingredient=ing(self.ingredients[0]), result=result)
+            if style == "old":
+                data.update(ingredient=ing(self.ingredients[0]), result=result_id, count=int(self.count))
+            else:
+                data.update(ingredient=ing(self.ingredients[0]), result=result)
         else:
-            data.update(category="misc", ingredient=ing(self.ingredients[0]), result={"id": result["id"]},
+            data.update(category="misc", ingredient=ing(self.ingredients[0]),
+                        result=result_id if style == "old" else {"id": result_id},
                         experience=float(self.experience), cookingtime=int(self.cooking_time))
         return data
 

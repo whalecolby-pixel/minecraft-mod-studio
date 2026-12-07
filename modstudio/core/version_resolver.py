@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 import httpx
 
+from modstudio.core import versions
 from modstudio.core.versions import save_user_overrides
 
 TIMEOUT = httpx.Timeout(15.0)
@@ -16,6 +17,8 @@ FABRIC_META = "https://meta.fabricmc.net/v2/versions/loader"
 FABRIC_API_MAVEN = "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml"
 NEOFORGE_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
 FORGE_MAVEN = "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"
+QUILT_LOADER_MAVEN = "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-loader/maven-metadata.xml"
+MOJANG_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 
 
 def neoforge_prefix(mc_version: str) -> str:
@@ -81,10 +84,47 @@ def resolve_latest(mc_version: str, loaders: list[str]) -> tuple[dict, dict[str,
                     found[loader] = {loader: version}
             except Exception as exc:  # noqa: BLE001
                 errors[loader] = str(exc)
-        if "quilt" in loaders and fabric_api:
-            found["quilt"] = {"fabric_api": fabric_api}
+        if "quilt" in loaders:
+            values = {"fabric_api": fabric_api} if fabric_api else {}
+            try:
+                quilt = pick_quilt_loader(_maven_versions(client, QUILT_LOADER_MAVEN))
+                if quilt:
+                    values["quilt_loader"] = quilt
+            except Exception as exc:  # noqa: BLE001
+                errors["quilt"] = str(exc)
+            found["quilt"] = values
     overrides = {"versions": {mc_version: {"loaders": {k: v for k, v in found.items() if v}}}}
     return overrides, errors
+
+
+def pick_quilt_loader(found: list[str]) -> str | None:
+    """Newest Quilt Loader (its betas are what supports new Minecraft versions)."""
+    return found[-1] if found else None
+
+
+def fetch_releases() -> list[str]:
+    """Minecraft release versions the studio supports, from Mojang's version list (cached)."""
+    with httpx.Client(timeout=TIMEOUT, follow_redirects=True) as client:
+        response = client.get(MOJANG_MANIFEST)
+        response.raise_for_status()
+        manifest = response.json()
+    releases = [v["id"] for v in manifest.get("versions", []) if v.get("type") == "release"]
+    releases = [v for v in releases if versions.is_supported(v)]
+    if releases:
+        versions.save_release_list(releases)
+    return releases
+
+
+def ensure_versions(mc_version: str, loader: str) -> dict[str, str]:
+    """Look up any versions a new project still needs. Returns errors (empty when ready)."""
+    if versions.is_ready(mc_version, loader):
+        return {}
+    errors = refresh(mc_version, [loader])
+    missing = versions.get_loader_versions(mc_version, loader).missing
+    if missing:
+        errors.setdefault(loader, f"No {versions.LOADER_LABELS[loader]} build found for Minecraft {mc_version} "
+                                  f"(missing {', '.join(missing)}).")
+    return errors
 
 
 def refresh(mc_version: str, loaders: list[str]) -> dict[str, str]:

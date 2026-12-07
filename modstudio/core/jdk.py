@@ -9,11 +9,13 @@ from pathlib import Path
 
 from modstudio.core.paths import is_windows
 from modstudio.core.settings import Settings
-from modstudio.core.versions import required_java
+from modstudio.core.versions import gradle_java
 
 
 class JdkNotConfigured(RuntimeError):
-    pass
+    def __init__(self, message: str, major: int = 0):
+        super().__init__(message)
+        self.major = major
 
 
 def java_executable(jdk_home: Path) -> Path:
@@ -47,19 +49,42 @@ def probe_jdk(jdk_home: Path) -> dict | None:
 
 
 def jdk_for_minecraft(settings: Settings, mc_version: str) -> tuple[int, Path]:
-    """Pick the configured JDK home for a Minecraft version, falling back to JAVA_HOME."""
-    major = required_java(mc_version)
+    """Pick the Java home for a Minecraft version.
+
+    Order: a path set in Settings, then the studio's own downloaded Java, then JAVA_HOME
+    when it is the right version. Raises JdkNotConfigured (with ``.major``) when none fits:
+    callers can then offer ``ensure_java`` to download it.
+    """
+    from modstudio.core import java_installer
+
+    major = gradle_java(mc_version)
     configured = settings.jdk_paths.get(str(major), "").strip()
-    if configured:
+    if configured and java_executable(Path(configured)).exists():
         return major, Path(configured)
+    managed = java_installer.installed_java(major)
+    if managed:
+        return major, managed
     java_home = os.environ.get("JAVA_HOME")
     if java_home:
         info = probe_jdk(Path(java_home))
         if info and info["major"] == major:
             return major, Path(java_home)
     raise JdkNotConfigured(
-        f"Minecraft {mc_version} needs Java {major}. Set a Java {major} JDK path in Settings."
+        f"Minecraft {mc_version} needs Java {major}, which isn't installed yet. "
+        f"The studio can download it for you.",
+        major,
     )
+
+
+def ensure_java(settings: Settings, mc_version: str, progress=None) -> tuple[int, Path]:
+    """Like jdk_for_minecraft, but downloads the right Java when it is missing."""
+    from modstudio.core import java_installer
+
+    try:
+        return jdk_for_minecraft(settings, mc_version)
+    except JdkNotConfigured as exc:
+        home = java_installer.install_java(exc.major, progress)
+        return exc.major, home
 
 
 def _candidate_homes() -> list[Path]:

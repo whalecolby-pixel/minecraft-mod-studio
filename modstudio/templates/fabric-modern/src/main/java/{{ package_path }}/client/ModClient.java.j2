@@ -1,7 +1,9 @@
 package {{ package }}.client;
 
 import net.fabricmc.api.ClientModInitializer;
+{% if packets %}
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+{% endif %}
 {% for p in packets %}
 import {{ package }}.{{ p.class_name }};
 {% endfor %}

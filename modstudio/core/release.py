@@ -103,6 +103,12 @@ def prepare(workspace: Workspace, target: Target, settings: Settings, install_wr
     copy.project = dataclasses.replace(copy.project, mc_version=target.mc, loader=target.loader,
                                        loader_versions=copy.project.loader_versions if same else {})
     copy.save()
+    if not same:
+        from modstudio.core import version_resolver
+
+        errors = version_resolver.ensure_versions(target.mc, target.loader)
+        if errors:
+            raise ElementError("; ".join(errors.values()))
     copy.regenerate(settings)
     eula = (workspace.root / "run" / "server" / "eula.txt")
     accepted = eula.exists() and "eula=true" in eula.read_text(encoding="utf-8", errors="ignore")
@@ -119,7 +125,7 @@ def _release_settings(settings: Settings) -> Settings:
 
 
 def _env(settings: Settings, mc: str) -> dict:
-    _major, home = jdk.jdk_for_minecraft(settings, mc)
+    _major, home = jdk.ensure_java(settings, mc)
     return {**os.environ, "JAVA_HOME": str(home), "TERM": "dumb"}
 
 
@@ -219,7 +225,7 @@ def run_release(workspace: Workspace, targets: list[Target], settings: Settings,
             else:
                 result.message = "Built."
             progress(f"{target.label}: {'OK' if result.ok else result.message}")
-        except jdk.JdkNotConfigured as exc:
+        except Exception as exc:  # noqa: BLE001 - e.g. Java could not be downloaded
             result.message = str(exc)
             progress(f"{target.label}: {exc}")
     return results
