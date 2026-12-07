@@ -93,6 +93,8 @@ git clone <this repo> && cd minecraft-mod-studio
 bash run.sh
 ```
 
+On Windows, double-click `run.bat` (needs Python 3.12+ from python.org with "Add python.exe to PATH" ticked).
+
 `run.sh` creates a virtual environment, installs what the app needs (again whenever
 `requirements.txt` changes) and starts it. By hand:
 
