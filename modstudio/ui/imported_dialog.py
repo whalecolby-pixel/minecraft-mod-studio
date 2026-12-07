@@ -49,6 +49,9 @@ class ImportedThingDialog(QDialog):
         if thing.texture is None:
             self.btn_picture.setToolTip("No picture file was found for this one.")
         pic_row = QHBoxLayout()
+        self.btn_paint = button("Paint it…", self._paint, "primary", "edit")
+        self.btn_paint.setEnabled(thing.texture is not None)
+        pic_row.addWidget(self.btn_paint)
         pic_row.addWidget(self.btn_picture)
         if thing.texture is not None:
             pic_row.addWidget(button("Open picture", lambda: self._open(thing.texture), "ghost"))
@@ -110,6 +113,22 @@ class ImportedThingDialog(QDialog):
         if source:
             self.new_texture = Path(source)
             self._show_picture(self.new_texture)
+
+    def _paint(self) -> None:
+        import tempfile
+
+        from PySide6.QtGui import QImage
+
+        from modstudio.ui.texture_painter import TexturePainter
+
+        source = self.new_texture or self.thing.texture
+        painter = TexturePainter(QImage(str(source)), f"Paint {self.thing.display_name}", self)
+        if painter.exec() != QDialog.Accepted:
+            return
+        target = Path(tempfile.mkdtemp(prefix="modstudio-paint-")) / "texture.png"
+        painter.save_to(target)
+        self.new_texture = target
+        self._show_picture(target)
 
     def _open(self, path: Path, line: int | None = None) -> None:
         self.open_code(path, line)

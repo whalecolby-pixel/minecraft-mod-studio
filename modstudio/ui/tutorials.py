@@ -109,7 +109,7 @@ QUESTS: list[Quest] = [
         Step("Open a mod you made (Home page).", _studio_project, lambda w: w.home.btn_open),
         Step("Go to the Share page.", _page(4), _nav("nav_share")),
         Step("Press Make a release, tick the versions you want and start it.", _flag("released"),
-             lambda w: w.share.btn_release if hasattr(w.share, "btn_release") else None),
+             lambda w: w.share.card_release),
     ]),
 ]
 QUEST_BY_KEY = {q.key: q for q in QUESTS}

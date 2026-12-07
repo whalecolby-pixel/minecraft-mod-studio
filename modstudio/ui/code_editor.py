@@ -222,6 +222,7 @@ class ImageView(QWidget):
         row = QHBoxLayout()
         self.info = label("", "muted")
         row.addWidget(self.info, 1)
+        row.addWidget(button("Paint it…", self.paint, "primary", "edit"))
         row.addWidget(button("Replace picture…", self.replace, "", "import"))
         layout.addLayout(row)
         self.reload()
@@ -235,6 +236,13 @@ class ImageView(QWidget):
         self.picture.setPixmap(pm.scaled(pm.width() * scale, pm.height() * scale, Qt.KeepAspectRatio,
                                          Qt.FastTransformation))
         self.info.setText(f"{pm.width()} × {pm.height()} pixels")
+
+    def paint(self) -> None:
+        from modstudio.ui.texture_painter import paint_file
+
+        if paint_file(self.path, self):
+            self.reload()
+            self.replaced.emit(self.path)
 
     def replace(self) -> None:
         source, _ = QFileDialog.getOpenFileName(self, "Pick a picture", "", "PNG pictures (*.png)")

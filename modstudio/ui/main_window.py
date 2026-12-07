@@ -125,12 +125,15 @@ class MainWindow(QMainWindow):
         self.btn_delete_element = self.content.btn_delete_element
         self.btn_add = self.content.btn_add
         self.btn_give.clicked.connect(self.give_element)
+        self.btn_view_3d = self.content.btn_view_3d
+        self.btn_view_3d.clicked.connect(self.view_3d)
         self.btn_edit_element.clicked.connect(self.edit_element)
         self.btn_delete_element.clicked.connect(self.delete_element)
         self.project_label = self.content.title
         more = QMenu(self)
         more.addAction("Open the mod's folder", self.open_folder)
         more.addAction("Rebuild project files", lambda: self.regenerate(quiet=False))
+        more.addAction("Translations…", self.open_translations)
         more.addSeparator()
         more.addAction("Connect an AI helper…", self.open_connect_ai)
         self.content.btn_more.setMenu(more)
@@ -180,6 +183,8 @@ class MainWindow(QMainWindow):
         self.share.open_releases.connect(self.open_releases_folder)
         self.share.mods.connect(self.open_mods)
         self.share.ai.connect(self.open_connect_ai)
+        self.share.add_card("recipe", "Translations", "Give your items and blocks names in other languages, all "
+                            "in one table.", theme.PINK, self.open_translations)
 
         self.pages = AnimatedStack()
         for page in (self.home, self.content, self.code, self.play, self.share):
@@ -248,6 +253,7 @@ class MainWindow(QMainWindow):
         self.btn_delete_element.setToolTip("Items and blocks of an imported mod are removed in its code."
                                            if imported and element and element.type != "recipe" else "")
         self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore"))
+        self.btn_view_3d.setVisible(bool(element) and element.type in ("item", "block"))
         if element:
             name = element.display_name or element.name
             self.content.selection_label.setText(f"{name}  ·  {KINDS.get(element.type, ('', element.type))[1]}")
@@ -370,6 +376,31 @@ class MainWindow(QMainWindow):
         if self.workspace and self.regenerate(quiet=True):
             if ReleaseDialog(self.workspace, self.settings, self).exec():
                 self.tutorial_flags.add("released")
+
+    def open_translations(self) -> None:
+        from modstudio.core import translations
+        from modstudio.ui.translations_dialog import TranslationsDialog
+
+        if not self.workspace:
+            return
+        p = self.workspace.project
+        try:
+            if p.imported:
+                table = translations.load_imported(self.workspace.root, p.mod_id)
+
+                def save(t) -> None:
+                    translations.save_imported(t, self.workspace.root, p.mod_id)
+            else:
+                table = translations.load_studio(p, self.workspace.element_store)
+
+                def save(t) -> None:
+                    translations.save_studio(t, self.workspace.element_store)
+        except ElementError as exc:
+            QMessageBox.warning(self, "Translations", str(exc))
+            return
+        if TranslationsDialog(table, save, self).exec() and (p.imported or self.regenerate(quiet=True)):
+            self.toast("Translations saved. Press Reload textures & recipes to see them in a running game.",
+                       "success", 4200)
 
     # ------------------------------------------------------------ tutorials
     def start_tutorial(self, key: str) -> None:
@@ -754,6 +785,22 @@ class MainWindow(QMainWindow):
         if self.regenerate(quiet=True):
             self.toast(f"Deleted {element.display_name or element.name}.", "info")
         self._refresh_elements()
+
+    def view_3d(self) -> None:
+        from PySide6.QtGui import QImage
+
+        from modstudio.ui.model_preview import ModelViewer, default_model, element_model
+
+        element = self._selected_element()
+        if not (self.workspace and element and element.type in ("item", "block")):
+            return
+        if isinstance(element, imported_content.FoundThing):
+            model = default_model(element.type, "tex")
+            image = QImage(str(element.texture)) if element.texture else QImage()
+            images = {"tex": image}
+        else:
+            model, images = element_model(self.workspace.element_store, element)
+        ModelViewer(element.display_name or element.name, model, images, self).exec()
 
     def give_element(self) -> None:
         element = self._selected_element()

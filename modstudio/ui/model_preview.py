@@ -74,8 +74,12 @@ def default_model(kind: str, texture: str) -> dict:
             "elements": [{"from": [0, 0, 7.5], "to": [16, 16, 8.5], "faces": faces}]}
 
 
-def project_faces(model: dict, display: dict | None, size: float):
-    """Yield (depth, face name, 3 screen corners, uv, texture ref) for visible faces, back to front."""
+def project_faces(model: dict, display: dict | None, size: float, view: tuple[float, float] = (0.0, 0.0)):
+    """Yield (depth, face name, 3 screen corners, uv, texture ref) for visible faces, back to front.
+
+    ``view`` is an extra camera turn (yaw, pitch in degrees) applied after the display transform.
+    """
+    yaw, pitch = view
     display = display or {}
     rot = display.get("rotation", [0, 0, 0])
     trans = display.get("translation", [0, 0, 0])
@@ -100,6 +104,9 @@ def project_faces(model: dict, display: dict | None, size: float):
                 q = _rotate(q, "y", rot[1], (0, 0, 0))
                 q = _rotate(q, "x", rot[0], (0, 0, 0))
                 q = (q[0] + trans[0], q[1] + trans[1], q[2] + trans[2])
+                if yaw or pitch:
+                    q = _rotate(q, "y", yaw, (0, 0, 0))
+                    q = _rotate(q, "x", pitch, (0, 0, 0))
                 transformed.append(q)
             screen = [QPointF(q[0] * unit, -q[1] * unit) for q in transformed]
             a, b, c = screen
@@ -120,7 +127,13 @@ class ModelPreview(QWidget):
         self.model: dict = {}
         self.images: dict[str, QImage] = {}
         self.display: dict | None = None
+        self.view = (0.0, 0.0)
+        self.zoom = 0.9
+        self.background = "#2b2b2b"
         self.setMinimumSize(260, 260)
+
+    def paint_background(self, painter: QPainter) -> None:
+        painter.fillRect(self.rect(), QColor(self.background))
 
     def set_model(self, model: dict, images: dict[str, QImage]) -> None:
         self.model, self.images = model, images
@@ -145,11 +158,11 @@ class ModelPreview(QWidget):
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#2b2b2b"))
+        self.paint_background(painter)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
-        size = min(self.width(), self.height()) * 0.9
+        size = min(self.width(), self.height()) * self.zoom
         centre = QTransform.fromTranslate(self.width() / 2, self.height() / 2)
-        for _depth, face, (a, b, c), uv, ref in project_faces(self.model, self.display, size):
+        for _depth, face, (a, b, c), uv, ref in project_faces(self.model, self.display, size, self.view):
             a, b, c = centre.map(a), centre.map(b), centre.map(c)
             d = a + (c - b)
             polygon = QPolygonF([a, b, c, d])
@@ -280,3 +293,141 @@ class DisplayDialog(QDialog):
 
     def result_display(self) -> dict:
         return self.display
+
+
+class SpinPreview(ModelPreview):
+    """A model you can turn with the mouse (drag), zoom (wheel) and leave spinning."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        from PySide6.QtCore import QTimer
+
+        self.view = (35.0, 25.0)
+        self.zoom = 0.45
+        self.sky = True
+        self._drag = None
+        self.spin = QTimer(self)
+        self.spin.setInterval(30)
+        self.spin.timeout.connect(self._step)
+        self.setCursor(Qt.OpenHandCursor)
+
+    def _step(self) -> None:
+        yaw, pitch = self.view
+        self.view = ((yaw + 1.2) % 360, pitch)
+        self.update()
+
+    def set_spinning(self, on: bool) -> None:
+        if on:
+            self.spin.start()
+        else:
+            self.spin.stop()
+
+    def set_view(self, yaw: float, pitch: float) -> None:
+        self.view = (yaw, pitch)
+        self.update()
+
+    def paint_background(self, painter: QPainter) -> None:
+        from PySide6.QtGui import QLinearGradient, QRadialGradient
+
+        if self.sky:
+            g = QLinearGradient(0, 0, 0, self.height())
+            g.setColorAt(0, QColor("#7fb2ff"))
+            g.setColorAt(1, QColor("#d7e8ff"))
+        else:
+            g = QLinearGradient(0, 0, 0, self.height())
+            g.setColorAt(0, QColor("#1b1d2c"))
+            g.setColorAt(1, QColor("#0d0e16"))
+        painter.fillRect(self.rect(), g)
+        shadow = QRadialGradient(QPointF(self.width() / 2, self.height() * 0.8), self.width() * 0.25)
+        shadow.setColorAt(0, QColor(0, 0, 0, 70))
+        shadow.setColorAt(1, QColor(0, 0, 0, 0))
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setBrush(shadow)
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(QPointF(self.width() / 2, self.height() * 0.8), self.width() * 0.25, self.height() * 0.05)
+        painter.setRenderHint(QPainter.Antialiasing, False)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        self._drag = (event.position(), self.view)
+        self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag:
+            start, (yaw, pitch) = self._drag
+            delta = event.position() - start
+            self.view = ((yaw + delta.x() * 0.6) % 360, max(-89.0, min(89.0, pitch + delta.y() * 0.6)))
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag = None
+        self.setCursor(Qt.OpenHandCursor)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        step = 1.1 if event.angleDelta().y() > 0 else 1 / 1.1
+        self.zoom = max(0.2, min(2.0, self.zoom * step))
+        self.update()
+
+
+class ModelViewer(QDialog):
+    """'Look at it in 3D': spin, zoom and check a block or item before starting the game."""
+
+    def __init__(self, title: str, model: dict, images: dict[str, QImage], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(f"3D view: {title}")
+        self.resize(720, 640)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        self.preview = SpinPreview()
+        self.preview.set_model(model, images)
+        layout.addWidget(self.preview, 1)
+        row = QHBoxLayout()
+        self.btn_spin = QPushButton("Spin")
+        self.btn_spin.setCheckable(True)
+        self.btn_spin.setChecked(True)
+        self.btn_spin.setObjectName("chip")
+        self.btn_spin.toggled.connect(self.preview.set_spinning)
+        row.addWidget(self.btn_spin)
+        for text, view in (("Front", (0.0, 0.0)), ("Side", (90.0, 0.0)), ("Top", (0.0, 89.0)),
+                           ("Corner", (35.0, 25.0))):
+            b = QPushButton(text)
+            b.setObjectName("chip")
+            b.clicked.connect(lambda _c=False, v=view: (self.btn_spin.setChecked(False), self.preview.set_view(*v)))
+            row.addWidget(b)
+        sky = QPushButton("Sky")
+        sky.setObjectName("chip")
+        sky.setCheckable(True)
+        sky.setChecked(True)
+        sky.toggled.connect(lambda on: (setattr(self.preview, "sky", on), self.preview.update()))
+        row.addWidget(sky)
+        row.addStretch(1)
+        row.addWidget(QLabel("Drag to turn, scroll to zoom"))
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        layout.addLayout(row)
+        self.preview.set_spinning(True)
+
+
+def element_model(store, element) -> tuple[dict, dict[str, QImage]]:
+    """The model and pictures of a saved item or block (its imported model, or the plain shape)."""
+    import json
+
+    from modstudio.core.elements import placeholder_png
+
+    path = store.model_for(element.name)
+    if path.exists():
+        model = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        model = default_model(element.type, "{TEX}" + element.name)
+    images: dict[str, QImage] = {}
+    for value in model.get("textures", {}).values():
+        if not isinstance(value, str) or not value.startswith("{TEX}"):
+            continue
+        tex = value[len("{TEX}"):]
+        image = QImage()
+        if store.texture_for(tex).exists():
+            image.load(str(store.texture_for(tex)))
+        else:
+            image.loadFromData(placeholder_png(tex, element.type))
+        images[value] = image
+    return model, images

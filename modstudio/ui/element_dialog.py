@@ -79,7 +79,14 @@ class ElementDialog(QDialog):
         tex_row = QHBoxLayout()
         tex_row.addWidget(self.preview)
         tex_col = QVBoxLayout()
-        tex_col.addWidget(choose, 0, Qt.AlignLeft)
+        paint = QPushButton("Paint it…")
+        paint.setObjectName("primary")
+        paint.clicked.connect(self._paint_texture)
+        tex_buttons = QHBoxLayout()
+        tex_buttons.addWidget(paint)
+        tex_buttons.addWidget(choose)
+        tex_buttons.addStretch(1)
+        tex_col.addLayout(tex_buttons)
         tex_col.addWidget(self.texture_note)
         tex_row.addLayout(tex_col, 1)
 
@@ -185,10 +192,12 @@ class ElementDialog(QDialog):
         import_button.clicked.connect(self._choose_model)
         self.preview_button = QPushButton("Preview && positions…")
         self.preview_button.clicked.connect(self._preview)
+        self.spin_button = QPushButton("Spin in 3D…")
+        self.spin_button.clicked.connect(self._spin)
         self.remove_model_button = QPushButton("Use the plain shape")
         self.remove_model_button.clicked.connect(self._remove_model)
         model_buttons = QHBoxLayout()
-        for button in (import_button, self.preview_button, self.remove_model_button):
+        for button in (import_button, self.spin_button, self.preview_button, self.remove_model_button):
             model_buttons.addWidget(button)
         model_box = QGroupBox("3D model")
         mlayout = QVBoxLayout(model_box)
@@ -298,6 +307,16 @@ class ElementDialog(QDialog):
             model["display"] = self.display_override
         return model, images
 
+    def _spin(self) -> None:
+        from modstudio.ui.model_preview import ModelViewer
+
+        try:
+            model, images = self._current_model()
+        except (bbmodel.ModelImportError, OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Cannot preview", str(exc))
+            return
+        ModelViewer(self.display_name.text() or self.name.text() or "model", model, images, self).exec()
+
     def _preview(self) -> None:
         try:
             model, images = self._current_model()
@@ -317,6 +336,28 @@ class ElementDialog(QDialog):
         if path:
             self.texture_source = Path(path)
             self._show_texture()
+
+    def _current_image(self) -> QImage:
+        image = QImage()
+        if self.texture_source:
+            image.load(str(self.texture_source))
+        elif self.original and self.store.texture_for(self.original.name).exists():
+            image.load(str(self.store.texture_for(self.original.name)))
+        return image
+
+    def _paint_texture(self) -> None:
+        import tempfile
+
+        from modstudio.ui.texture_painter import TexturePainter
+
+        painter = TexturePainter(self._current_image(), "Paint the texture", self)
+        if painter.exec() != QDialog.Accepted:
+            return
+        folder = Path(tempfile.mkdtemp(prefix="modstudio-paint-"))
+        target = folder / f"{self.name.text().strip() or 'texture'}.png"
+        painter.save_to(target)
+        self.texture_source = target
+        self._show_texture()
 
     def _show_texture(self) -> None:
         image = QImage()

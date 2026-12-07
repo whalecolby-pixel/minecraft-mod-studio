@@ -387,9 +387,10 @@ class ContentPage(QWidget):
         actions.addWidget(self.selection_label, 1)
         self.btn_give = button("Try in game", None, "", "play", tip="Gives it to every player on the running "
                                "test server (recipes are unlocked, sounds played, ores placed near you).")
+        self.btn_view_3d = button("3D view", None, "", "cube", tip="Spin it around in 3D before you play")
         self.btn_edit_element = button("Edit", None, "", "edit")
         self.btn_delete_element = button("Delete", None, "danger", "trash", icon_color=theme.RED)
-        for b in (self.btn_give, self.btn_edit_element, self.btn_delete_element):
+        for b in (self.btn_view_3d, self.btn_give, self.btn_edit_element, self.btn_delete_element):
             actions.addWidget(b)
         layout.addLayout(actions)
 
@@ -647,10 +648,22 @@ class SharePage(QWidget):
         self.card_folder.clicked.connect(self.open_releases.emit)
         self.card_mods.clicked.connect(self.mods.emit)
         self.card_ai.clicked.connect(self.ai.emit)
-        for i, card in enumerate((self.card_release, self.card_folder, self.card_mods, self.card_ai)):
-            grid.addWidget(card, i // 2, i % 2)
+        self.grid = grid
+        self._cards = 0
+        for card in (self.card_release, self.card_folder, self.card_mods, self.card_ai):
+            self._place(card)
         layout.addLayout(grid)
         layout.addStretch(1)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(page_scroll(body))
+
+    def _place(self, card: ActionCard) -> None:
+        self.grid.addWidget(card, self._cards // 2, self._cards % 2)
+        self._cards += 1
+
+    def add_card(self, icon_name: str, title: str, text: str, color: str, slot) -> ActionCard:
+        card = ActionCard(icon_name, title, text, color)
+        card.clicked.connect(slot)
+        self._place(card)
+        return card

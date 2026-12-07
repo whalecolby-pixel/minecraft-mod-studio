@@ -245,6 +245,10 @@ class Workspace:
             report.extend(element_report)
             owned += element_report.produced
             owned += self._write_assets(element)
+        from modstudio.core import translations
+
+        lang_dir = self.root / "src/main/resources/assets" / self.project.mod_id / "lang"
+        owned += translations.write_lang_files(self.project, store, lang_dir)
         report.removed += self._remove_stale(owned)
         return report
 
