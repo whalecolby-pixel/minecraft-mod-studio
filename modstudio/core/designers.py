@@ -44,6 +44,7 @@ NODE_SPECS: dict[str, tuple[str, str, list[tuple[str, str, str, object]]]] = {
     "sneaking": ("Player is sneaking", "condition", []),
     "holding": ("Player holds item", "condition", [("item", "Item", "item", "minecraft:diamond")]),
     "creative": ("Player is in creative", "condition", []),
+    "setting_on": ("A setting is on", "condition", [("setting", "Setting", "setting", "")]),
     "message": ("Send a chat message", "action", [("text", "Message", "text", "Hello!")]),
     "give": ("Give items", "action", [("item", "Item", "item", "minecraft:diamond"), ("count", "Count", "int", 1)]),
     "sound": ("Play a sound", "action", [("sound", "Sound", "sound", "minecraft:entity.experience_orb.pickup")]),
@@ -105,7 +106,7 @@ class EventElement(Element):
                 return self.node(target)
         return None
 
-    def validate(self, screens: set[str] | None = None) -> list[str]:
+    def validate(self, screens: set[str] | None = None, settings: set[str] | None = None) -> list[str]:
         problems = []
         if not NAME_RE.match(self.name):
             problems.append("Event name must be lowercase letters, digits and _, starting with a letter.")
@@ -140,6 +141,12 @@ class EventElement(Element):
                                     "triggers.")
                 if screens is not None and params.get("screen") not in screens:
                     problems.append(f"Open a screen: there is no screen named {params.get('screen')!r}.")
+            if kind == "setting_on":
+                setting = str(params.get("setting", ""))
+                if not re.match(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$", setting):
+                    problems.append("A setting is on: pick a yes/no setting from a settings page.")
+                elif settings is not None and setting not in settings:
+                    problems.append(f"A setting is on: there is no yes/no setting {setting!r}.")
             if kind == "command" and not str(params.get("command", "")).strip().lstrip("/"):
                 problems.append("Run a command: the command is empty.")
         for link in self.links:
@@ -177,7 +184,7 @@ class EventElement(Element):
             return str(p.get("command", "")).strip().lstrip("/")
         raise ValueError(kind)
 
-    def condition_for(self, node: dict, mod_id: str) -> str:
+    def condition_for(self, node: dict, mod_id: str, package: str = "") -> str:
         kind, p = node["kind"], node.get("params", {})
         if kind == "chance":
             return f"level.getRandom().nextFloat() < {float(p.get('percent', 50)) / 100:.4f}f"
@@ -185,6 +192,9 @@ class EventElement(Element):
             return "player.isShiftKeyDown()"
         if kind == "creative":
             return "player.isCreative()"
+        if kind == "setting_on":
+            from modstudio.core.config_element import setting_condition
+            return setting_condition(str(p.get("setting", "")), package)
         if kind == "holding":
             item = full_id(str(p.get("item", "")), mod_id)
             return f"BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()).toString().equals({java_string(item)})"
@@ -205,7 +215,7 @@ class EventElement(Element):
                     yes, no = self.next_of(node["id"], "yes"), self.next_of(node["id"], "no")
                     if not yes and not no:
                         return
-                    lines.append("    " * pad + f"if ({self.condition_for(node, mod_id)}) {{")
+                    lines.append("    " * pad + f"if ({self.condition_for(node, mod_id, package)}) {{")
                     emit(yes, depth + 1, pad + 1, seen)
                     if no:
                         lines.append("    " * pad + "} else {")

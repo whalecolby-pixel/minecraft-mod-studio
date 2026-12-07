@@ -34,6 +34,7 @@ from modstudio.ui.data_dialogs import RecipeDialog, SoundDialog
 from modstudio.ui.code_editor import CodePage
 from modstudio.ui.designer_dialogs import MixinDialog, OreDialog, PacketDialog
 from modstudio.ui.element_dialog import ElementDialog
+from modstudio.ui.config_dialog import ConfigDialog
 from modstudio.ui.event_editor import EventEditor
 from modstudio.ui.import_dialog import ImportDialog
 from modstudio.ui.imported_dialog import ImportedThingDialog
@@ -753,16 +754,18 @@ class MainWindow(QMainWindow):
             saved = dialog.element()
             hint = ("Press Reload textures & recipes on the Test page, then Try in game."
                     if kind == "loot" else "Press Reload textures & recipes on the Test page; press L in the game.")
-        elif kind in ("event", "screen", "packet", "mixin", "ore"):
+        elif kind in ("event", "screen", "packet", "mixin", "ore", "config"):
             try:
                 existing = store.load_all()
             except ElementError:
                 existing = []
-            screens = [e.name for e in existing if e.type == "screen"]
+            screens = [e.name for e in existing if e.type in ("screen", "config")]
+            settings = [s for e in existing if e.type == "config" for s in e.setting_ids()]
             content = [e.name for e in existing if e.type in ("item", "block")]
             blocks = [e.name for e in existing if e.type == "block"]
             dialog = {
-                "event": lambda: EventEditor(store, screens, content, element, self),
+                "event": lambda: EventEditor(store, screens, content, element, self, settings=settings),
+                "config": lambda: ConfigDialog(store, element, self),
                 "screen": lambda: ScreenDesigner(store, screens, element, self),
                 "packet": lambda: PacketDialog(store, element, self),
                 "mixin": lambda: MixinDialog(store, element, self),

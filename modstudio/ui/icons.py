@@ -94,6 +94,10 @@ def _draw(p: QPainter, name: str) -> None:  # noqa: C901 - one branch per icon
         p.drawRoundedRect(QRectF(3, 4.5, 18, 13), 2.5, 2.5)
         p.drawLine(QPointF(9, 20.5), QPointF(15, 20.5))
         p.drawLine(QPointF(12, 17.5), QPointF(12, 20.5))
+    elif name == "sliders":
+        for y, knob in ((6, 15), (12, 8), (18, 13)):
+            p.drawLine(QPointF(3.5, y), QPointF(20.5, y))
+            p.drawEllipse(QPointF(knob, y), 2.3, 2.3)
     elif name == "packet":
         p.drawPath(_path([(4, 8.5), (19, 8.5)]))
         p.drawPath(_path([(15, 4.5), (19, 8.5), (15, 12.5)]))

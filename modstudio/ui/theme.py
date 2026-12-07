@@ -45,6 +45,7 @@ KIND_COLORS = {
     "mixin": "#ff5c7a",
     "loot": "#c98a4b",
     "advancement": "#7be0c3",
+    "config": "#b0c4de",
 }
 
 PALETTES = {

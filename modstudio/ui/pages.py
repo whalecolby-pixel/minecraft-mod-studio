@@ -26,6 +26,7 @@ KINDS = {
     "ore": ("ore", "Ore in the world", "Makes one of your blocks appear underground, like iron ore."),
     "event": ("event", "Event", "When something happens (a block is broken, an item used), do something."),
     "screen": ("screen", "Screen", "A window with text and buttons, like a guide book page."),
+    "config": ("sliders", "Settings page", "Options players can switch in the game, saved to a config file."),
     "packet": ("packet", "Packet", "Advanced: send your own data between the game and the server."),
     "mixin": ("mixin", "Mixin", "Advanced: run your code inside Minecraft's own code."),
     "loot": ("chest", "Loot table", "Random rewards: what's in a chest, a gift, or what a mob drops."),
@@ -39,7 +40,7 @@ FILTERS = [
     ("sounds", "Sounds", {"sound"}),
     ("world", "World", {"ore"}),
     ("goals", "Loot & goals", {"loot", "advancement"}),
-    ("logic", "Behaviour", {"event", "screen", "packet", "mixin"}),
+    ("logic", "Behaviour", {"event", "screen", "config", "packet", "mixin"}),
 ]
 LOADER_COLORS = {"fabric": "#dbb582", "neoforge": "#f48a3c", "forge": "#7c8ff5", "quilt": "#b57cf5"}
 

@@ -1,0 +1,108 @@
+package {{ package }};
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+// <protected-region id="imports">
+// </protected-region>
+
+/**
+ * {{ el.title | replace("*/", "") }}: settings made in Minecraft Mod Studio's settings page builder.
+ * Players change them in {{ el.class_name }} or in config/{{ mod_id }}-{{ el.name }}.properties.
+ * Read them anywhere, for example {@code if ({{ el.config_class }}.{{ el.java_options()[0].field }}) ...}.
+ */
+public final class {{ el.config_class }} {
+    public static final Path FILE = Paths.get("config", "{{ mod_id }}-{{ el.name }}.properties");
+
+{% for o in el.java_options() %}
+    /** {{ o.comment }} */
+    public static {{ o.java_type }} {{ o.field }} = {{ o.default }};
+{% endfor %}
+
+    static {
+        load();
+    }
+
+    private {{ el.config_class }}() {
+    }
+
+    /** Reads the file (missing or broken values fall back to the defaults) and writes it back tidy. */
+    public static void load() {
+        Map<String, String> values = new HashMap<>();
+        if (Files.exists(FILE)) {
+            try (BufferedReader reader = Files.newBufferedReader(FILE, StandardCharsets.UTF_8)) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    line = line.trim();
+                    int equals = line.indexOf('=');
+                    if (line.isEmpty() || line.startsWith("#") || equals < 0) {
+                        continue;
+                    }
+                    values.put(line.substring(0, equals).trim(), line.substring(equals + 1).trim());
+                }
+            } catch (IOException e) {
+                {{ main_class }}.LOGGER.warn("Could not read {}: {}", FILE, e.toString());
+            }
+        }
+{% for o in el.java_options() %}
+{% if o.type == "bool" %}
+        {{ o.field }} = values.containsKey("{{ o.key }}") ? Boolean.parseBoolean(values.get("{{ o.key }}")) : {{ o.default }};
+{% elif o.type == "int" %}
+        {{ o.field }} = Math.max({{ o.min }}, Math.min({{ o.max }}, parseInt(values.get("{{ o.key }}"), {{ o.default }})));
+{% elif o.type == "decimal" %}
+        {{ o.field }} = Math.max({{ o.min }}, Math.min({{ o.max }}, parseDouble(values.get("{{ o.key }}"), {{ o.default }})));
+{% else %}
+        {{ o.field }} = pick(values.get("{{ o.key }}"), {{ o.default }}, {{ o.choices_java }});
+{% endif %}
+{% endfor %}
+        save();
+    }
+
+    public static void save() {
+        StringBuilder text = new StringBuilder({{ ("# " ~ (el.title ~ " (" ~ mod_name ~ ")") | replace("\n", " ") ~ "\n") | tojson }});
+{% for o in el.java_options() %}
+        text.append({{ ("\n# " ~ o.comment ~ "\n" ~ o.key ~ "=") | tojson }}).append({% if o.type == "decimal" %}String.format(Locale.ROOT, "%s", Math.round({{ o.field }} * 10000.0) / 10000.0){% else %}{{ o.field }}{% endif %}).append('\n');
+{% endfor %}
+        try {
+            Files.createDirectories(FILE.getParent());
+            Files.writeString(FILE, text.toString(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            {{ main_class }}.LOGGER.warn("Could not save {}: {}", FILE, e.toString());
+        }
+    }
+
+    private static int parseInt(String text, int fallback) {
+        try {
+            return text == null ? fallback : Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static double parseDouble(String text, double fallback) {
+        try {
+            return text == null ? fallback : Double.parseDouble(text.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static String pick(String text, String fallback, String... choices) {
+        for (String choice : choices) {
+            if (choice.equalsIgnoreCase(text == null ? "" : text.trim())) {
+                return choice;
+            }
+        }
+        return fallback;
+    }
+
+    // <protected-region id="members">
+    // </protected-region>
+}

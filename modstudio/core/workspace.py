@@ -87,6 +87,7 @@ def element_context(elements: list[Element]) -> dict:
         "custom_models": {},
         "events": [e for e in elements if e.type == "event"],
         "screens": [e for e in elements if e.type == "screen"],
+        "configs": [e for e in elements if e.type == "config"],
         "packets": [e for e in elements if e.type == "packet"],
         "mixins": [e for e in elements if e.type == "mixin"],
         "ores": [e for e in elements if e.type == "ore"],
@@ -134,11 +135,12 @@ def unsupported_kinds(project: "Project") -> set[str]:
 
 def check_pack_support(pack: str, elements: list[Element], project: Project) -> None:
     """Cross-element checks, and element types the pack cannot generate yet (pack.json "unsupported")."""
-    screens = {e.name for e in elements if e.type == "screen"}
+    screens = {e.name for e in elements if e.type in ("screen", "config")}
+    settings = {s for e in elements if e.type == "config" for s in e.setting_ids()}
     problems = []
     for element in elements:
         if element.type == "event":
-            problems += [f"{element.name}.json: {p}" for p in element.validate(screens)]
+            problems += [f"{element.name}.json: {p}" for p in element.validate(screens, settings)]
     from modstudio.core.data_elements import check_parents
 
     problems += check_parents(elements)

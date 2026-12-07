@@ -1,0 +1,40 @@
+package {{ package }}.client;
+
+import {{ package }}.{{ el.config_class }};
+import java.util.Locale;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+// <protected-region id="imports">
+// </protected-region>
+
+/** {{ el.title | replace("*/", "") }}: a settings page made in Minecraft Mod Studio. Every change is saved right away. */
+public class {{ el.class_name }} extends Screen {
+    private static final int ROW_WIDTH = 240;
+    private static final int ROW_HEIGHT = 24;
+    private static final int ROWS = {{ el.options | length }};
+
+    public {{ el.class_name }}() {
+        super(Component.literal({{ el.title | tojson }}));
+    }
+
+    private int top() {
+        return Math.max(8, (this.height - (ROWS + 2) * ROW_HEIGHT) / 2);
+    }
+
+{% include "_macros/config_screen_init.j2" %}
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+        String title = {{ el.title | tojson }};
+        graphics.text(this.font, title, (this.width - this.font.width(title)) / 2, top(), 0xFFFFFFFF, true);
+        // <protected-region id="render">
+        // </protected-region>
+    }
+
+    // <protected-region id="members">
+    // </protected-region>
+}

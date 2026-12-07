@@ -12,7 +12,7 @@ GROUPS = [
     ("The basics", ("item", "block", "recipe", "sound")),
     ("The world", ("ore",)),
     ("Rewards and goals", ("loot", "advancement")),
-    ("Behaviour", ("event", "screen")),
+    ("Behaviour", ("event", "screen", "config")),
     ("Advanced (needs some Java)", ("packet", "mixin")),
 ]
 

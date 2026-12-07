@@ -94,6 +94,22 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
                              key={"P": "#minecraft:planks", "R": "ruby"}, result="ruby_lamp"))
     store.save(RecipeElement("dust_cutting", "", recipe_type="stonecutting", ingredients=["ruby_block"],
                              result="ruby_dust", count=4))
+    # A settings page, checked by an event (server side) and opened from an item (client side).
+    from modstudio.core.config_element import ConfigElement
+
+    store.save(ConfigElement("smoke_settings", "Smoke Settings", options=[
+        {"key": "lucky_drops", "label": "Lucky drops", "type": "bool", "default": True},
+        {"key": "veins", "label": "Ore veins", "type": "int", "default": 6, "min": 0, "max": 20, "step": 1},
+        {"key": "boost", "label": "Speed boost", "type": "decimal", "default": 0.5, "min": 0, "max": 2,
+         "step": 0.1},
+        {"key": "mode", "label": "Difficulty", "type": "choice", "default": "normal",
+         "choices": ["easy", "normal", "hard"]}]))
+    store.save(EventElement("settings_check", "", trigger="item_used", target="ruby_dust", nodes=[
+        {"id": "s", "kind": "trigger"},
+        {"id": "c", "kind": "setting_on", "params": {"setting": "smoke_settings.lucky_drops"}},
+        {"id": "m", "kind": "message", "params": {"text": "Lucky drops are on"}},
+        {"id": "o", "kind": "open_screen", "params": {"screen": "smoke_settings"}},
+    ], links=[["s", "next", "o"], ["o", "next", "c"], ["c", "yes", "m"]]))
     # Milestone 7 designers: these must compile on every loader and load in the server.
     store.save(EventElement("lucky_dirt", "", trigger="block_broken", target="soft_dirt", nodes=[
         {"id": "s", "kind": "trigger"},

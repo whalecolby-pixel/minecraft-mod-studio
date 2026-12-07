@@ -1,0 +1,59 @@
+    @Override
+    protected void init() {
+        int left = (this.width - ROW_WIDTH) / 2;
+        int y = top() + 16;
+{% for o in el.java_options() %}
+{% if o.type == "bool" %}
+        this.addRenderableWidget(Button.builder(onOff({{ o.label_java }}, {{ el.config_class }}.{{ o.field }}), button -> {
+            {{ el.config_class }}.{{ o.field }} = !{{ el.config_class }}.{{ o.field }};
+            {{ el.config_class }}.save();
+            button.setMessage(onOff({{ o.label_java }}, {{ el.config_class }}.{{ o.field }}));
+        }).bounds(left, y, ROW_WIDTH, 20).build());
+{% elif o.type == "choice" %}
+        this.addRenderableWidget(Button.builder(Component.literal({{ o.label_java }} + ": " + {{ el.config_class }}.{{ o.field }}), button -> {
+            String[] choices = {{ '{' }}{{ o.choices_java }}{{ '}' }};
+            int next = 0;
+            for (int i = 0; i < choices.length; i++) {
+                if (choices[i].equals({{ el.config_class }}.{{ o.field }})) {
+                    next = (i + 1) % choices.length;
+                }
+            }
+            {{ el.config_class }}.{{ o.field }} = choices[next];
+            {{ el.config_class }}.save();
+            button.setMessage(Component.literal({{ o.label_java }} + ": " + {{ el.config_class }}.{{ o.field }}));
+        }).bounds(left, y, ROW_WIDTH, 20).build());
+{% else %}
+        Button {{ o.key }}Value = this.addRenderableWidget(Button.builder(
+                Component.literal({{ o.label_java }} + ": " + show({{ el.config_class }}.{{ o.field }})), button -> {
+        }).bounds(left + 24, y, ROW_WIDTH - 48, 20).build());
+        {{ o.key }}Value.active = false;
+        this.addRenderableWidget(Button.builder(Component.literal("-"), button -> {
+            {{ el.config_class }}.{{ o.field }} = Math.max({{ o.min }}, {{ el.config_class }}.{{ o.field }} - {{ o.step }});
+            {{ el.config_class }}.save();
+            {{ o.key }}Value.setMessage(Component.literal({{ o.label_java }} + ": " + show({{ el.config_class }}.{{ o.field }})));
+        }).bounds(left, y, 20, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("+"), button -> {
+            {{ el.config_class }}.{{ o.field }} = Math.min({{ o.max }}, {{ el.config_class }}.{{ o.field }} + {{ o.step }});
+            {{ el.config_class }}.save();
+            {{ o.key }}Value.setMessage(Component.literal({{ o.label_java }} + ": " + show({{ el.config_class }}.{{ o.field }})));
+        }).bounds(left + ROW_WIDTH - 20, y, 20, 20).build());
+{% endif %}
+        y += ROW_HEIGHT;
+{% endfor %}
+        this.addRenderableWidget(Button.builder(Component.literal("Done"), button -> this.onClose())
+                .bounds(left + ROW_WIDTH / 4, y + 6, ROW_WIDTH / 2, 20).build());
+        // <protected-region id="init">
+        // </protected-region>
+    }
+
+    private static Component onOff(String label, boolean on) {
+        return Component.literal(label + ": " + (on ? "ON" : "OFF"));
+    }
+
+    private static String show(int value) {
+        return Integer.toString(value);
+    }
+
+    private static String show(double value) {
+        return String.format(Locale.ROOT, "%.2f", value);
+    }

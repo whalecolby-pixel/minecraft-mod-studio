@@ -159,10 +159,11 @@ class GraphScene(QGraphicsScene):
 
 class EventEditor(QDialog):
     def __init__(self, store: ElementStore, screens: list[str], mod_items: list[str], event: EventElement | None = None,
-                 parent: QWidget | None = None):
+                 parent: QWidget | None = None, settings: list[str] | None = None):
         super().__init__(parent)
         self.store = store
         self.screens = screens
+        self.settings = settings or []
         self.original = event
         e = event or EventElement("", "")
         self.setWindowTitle(f"Edit Event: {e.name}" if event else "New Event")
@@ -374,9 +375,10 @@ class EventEditor(QDialog):
             widget.setRange(0, 100)
             widget.setValue(float(value or 0))
             widget.valueChanged.connect(store)
-        elif ptype.startswith("choice:") or ptype == "screen":
+        elif ptype.startswith("choice:") or ptype in ("screen", "setting"):
             widget = QComboBox()
-            options = ptype.split(":", 1)[1].split("|") if ptype.startswith("choice:") else self.screens
+            options = (ptype.split(":", 1)[1].split("|") if ptype.startswith("choice:")
+                       else self.settings if ptype == "setting" else self.screens)
             widget.addItems(options)
             if value in options:
                 widget.setCurrentText(str(value))
@@ -401,7 +403,7 @@ class EventEditor(QDialog):
 
     def _save(self) -> None:
         element = self.graph()
-        problems = element.validate(set(self.screens))
+        problems = element.validate(set(self.screens), set(self.settings))
         try:
             if problems:
                 raise ElementError("\n".join(problems))
