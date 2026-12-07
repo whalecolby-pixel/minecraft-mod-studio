@@ -145,6 +145,6 @@ def test_m5_dialogs_open(tmp_path, monkeypatch):
                           install_wrapper=False)
     ModsDialog(ws, Settings()).close()
     dialog = CrashDialog(ws, Settings(), {"build": "Foo.java:3: error: oops\nFAILED"}, "build")
-    assert "Foo.java" in dialog.diagnosis.toPlainText()
+    assert any("Foo.java" in f.title for f in dialog.report.findings)
     ConnectAiDialog(ws).close()
     assert mcp_config(root)["mcpServers"]["minecraft-mod-studio"]["args"][-1] == str(root)

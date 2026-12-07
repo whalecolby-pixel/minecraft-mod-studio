@@ -228,9 +228,9 @@ class MainWindow(QMainWindow):
         else:
             self.show_help()
 
-    def toast(self, text: str, kind: str = "info", ms: int = 3200) -> None:
+    def toast(self, text: str, kind: str = "info", ms: int = 3200, action=None) -> None:
         if self.isVisible():
-            Toast.show_message(self.centralWidget(), text, kind, ms)
+            Toast.show_message(self.centralWidget(), text, kind, ms, action)
 
     def _update_enabled(self) -> None:
         has = self.workspace is not None
@@ -441,7 +441,38 @@ class MainWindow(QMainWindow):
         current = self.consoles.currentIndex()
         keys = list(INSTANCES)
         instance = keys[current] if 0 <= current < len(keys) else "client1"
-        CrashDialog(self.workspace, self.settings, texts, instance, self).exec()
+        CrashDialog(self.workspace, self.settings, texts, instance, self, on_action=self.crash_action).exec()
+
+    def _explain_instance(self, instance: str) -> None:
+        if self.workspace:
+            texts = {key: self.consoles.text(key) for key in INSTANCES}
+            CrashDialog(self.workspace, self.settings, texts, instance, self, on_action=self.crash_action).exec()
+
+    def crash_action(self, action: str) -> None:
+        """A fix button in the crash explainer."""
+        if not self.workspace:
+            return
+        kind, _, rest = action.partition(":")
+        if kind == "code":
+            path, _, line = rest.rpartition(":")
+            self.open_code(self.workspace.root / path, int(line) if line.isdigit() else None)
+        elif kind == "element":
+            try:
+                element = next(e for e in self.workspace.element_store.load_all() if e.name == rest)
+            except (StopIteration, ElementError):
+                self.toast(f"Could not find {rest} in this mod.", "warning")
+                return
+            self.go(CONTENT)
+            self._refresh_elements(select=element.name)
+            self._open_element_dialog(element.type, element)
+        elif kind in ("settings", "java"):
+            self.open_settings()
+        elif kind == "rebuild":
+            self.regenerate(quiet=False)
+        elif kind == "stop_all":
+            self.processes.stop_all()
+        elif kind == "mods":
+            self.open_mods()
 
     def open_folder(self) -> None:
         if self.workspace:
@@ -1011,10 +1042,11 @@ class MainWindow(QMainWindow):
                 self._update_banner(self._current_elements())
             else:
                 self.play.card_build.status.set_state("error")
-                self.toast("The build failed. Press Explain a crash to see why.", "error", 5000)
+                self.toast("The build failed.", "error", 9000,
+                           ("Explain", lambda: self._explain_instance("build")))
         if crashed and key != "build":
-            self.toast(f"{INSTANCES[key].label} stopped with an error. Press Explain a crash for a plain-words "
-                       "reading.", "error", 5500)
+            self.toast(f"{INSTANCES[key].label} stopped with an error.", "error", 9000,
+                       ("Explain", lambda k=key: self._explain_instance(k)))
 
     def _current_elements(self) -> list[Element]:
         return [self.elements_list.item(i).data(Qt.UserRole) for i in range(self.elements_list.count())]

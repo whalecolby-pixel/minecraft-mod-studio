@@ -509,7 +509,8 @@ class Toast(QFrame):
 
     _active: list["Toast"] = []
 
-    def __init__(self, parent: QWidget, text: str, kind: str = "info", ms: int = 3200):
+    def __init__(self, parent: QWidget, text: str, kind: str = "info", ms: int = 3200,
+                 action: tuple[str, Callable] | None = None):
         super().__init__(parent)
         color = {"info": theme.ACCENT_2, "success": theme.ACCENT, "warning": theme.AMBER, "error": theme.RED}[kind]
         icon_name = {"info": "sparkle", "success": "check", "warning": "warning", "error": "warning"}[kind]
@@ -524,6 +525,16 @@ class Toast(QFrame):
         text_label.setWordWrap(True)
         text_label.setMaximumWidth(360)
         layout.addWidget(text_label)
+        if action:
+            act = QPushButton(action[0])
+            act.setObjectName("primary")
+            act.setCursor(Qt.PointingHandCursor)
+
+            def clicked() -> None:
+                self._leave()
+                action[1]()
+            act.clicked.connect(clicked)
+            layout.addWidget(act)
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setColor(QColor(0, 0, 0, 160))
         shadow.setBlurRadius(28)
@@ -533,8 +544,9 @@ class Toast(QFrame):
         self.ms = ms
 
     @classmethod
-    def show_message(cls, parent: QWidget, text: str, kind: str = "info", ms: int = 3200) -> "Toast":
-        toast = cls(parent, text, kind, ms)
+    def show_message(cls, parent: QWidget, text: str, kind: str = "info", ms: int = 3200,
+                     action: tuple[str, Callable] | None = None) -> "Toast":
+        toast = cls(parent, text, kind, ms, action)
         cls._active = [t for t in cls._active if t.isVisible()]
         offset = sum(t.height() + 10 for t in cls._active)
         cls._active.append(toast)
