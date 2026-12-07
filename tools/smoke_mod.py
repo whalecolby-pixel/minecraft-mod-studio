@@ -159,6 +159,53 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         {"id": "s", "kind": "trigger"},
         {"id": "m", "kind": "spawn_mob", "params": {"mob": "ruby_zombie"}},
     ], links=[["s", "next", "m"]]))
+    # World generation: biomes, dimensions and structures (.nbt and a converted WorldEdit .schem).
+    from modstudio.core import nbt, worldgen
+
+    store.save(worldgen.BiomeElement("crystal_meadow", "Crystal Meadow", base="plains", sky_color="#ff88cc",
+                                     fog_color="#ffd0ee", water_color="#00ffee", grass_color="#55ddff",
+                                     foliage_color="#3399ff", weather="snow", mobs="no_monsters"))
+    store.save(worldgen.BiomeElement("ember_grove", "Ember Grove", base="crimson_forest", fog_color="#661100",
+                                     mobs="none"))
+    store.save(worldgen.DimensionElement("crystal_world", "Crystal World", terrain="normal",
+                                         biomes=["crystal_meadow", "minecraft:forest"]))
+    store.save(worldgen.DimensionElement("ember_world", "Ember World", terrain="nether", biomes=["ember_grove"]))
+    data_version = worldgen.DATA_VERSIONS.get(mc, max(worldgen.DATA_VERSIONS.values()))
+    I = nbt.Int  # noqa: E741
+    palette = [{"Name": "minecraft:stone"}, {"Name": "minecraft:air"},
+               {"Name": "minecraft:oak_stairs", "Properties": {"facing": "north", "half": "bottom",
+                                                               "shape": "straight", "waterlogged": "false"}},
+               {"Name": "minecraft:chest", "Properties": {"facing": "south", "type": "single",
+                                                          "waterlogged": "false"}}]
+    blocks = []
+    for y in range(3):
+        for z in range(3):
+            for x in range(3):
+                state = 0 if y == 0 else 3 if (x, y, z) == (1, 1, 1) else 2 if y == 2 else 1
+                block = {"pos": nbt.NbtList([I(x), I(y), I(z)], nbt.INT), "state": I(state)}
+                if state == 3:
+                    block["nbt"] = {"id": "minecraft:chest"}
+                blocks.append(block)
+    hut = nbt.dumps({"DataVersion": I(data_version), "size": nbt.NbtList([I(3), I(3), I(3)], nbt.INT),
+                     "palette": nbt.NbtList(palette, nbt.COMPOUND), "blocks": nbt.NbtList(blocks, nbt.COMPOUND),
+                     "entities": nbt.NbtList([], nbt.COMPOUND)})
+    hut, _info = worldgen.read_structure(hut)
+    store.save(worldgen.StructureElement("hut", "Hut", size=[3, 3, 3], generate=True,
+                                         places=["#minecraft:is_overworld", "crystal_meadow"], rarity="common"),
+               structure_data=hut)
+    schem = nbt.dumps({"Schematic": {
+        "Version": I(3), "DataVersion": I(data_version), "Width": nbt.Short(2), "Height": nbt.Short(2),
+        "Length": nbt.Short(1), "Blocks": {
+            "Palette": {"minecraft:gold_block": I(0), "minecraft:glass": I(1)},
+            "Data": nbt.ByteArray([0, 0, 1, 1]), "BlockEntities": nbt.NbtList([], nbt.COMPOUND)}}})
+    pillar, _info = worldgen.read_structure(schem)
+    store.save(worldgen.StructureElement("gold_pillar", "Gold Pillar", size=[2, 2, 1]), structure_data=pillar)
+    store.save(EventElement("travel_check", "", trigger="block_broken", target="ruby_lamp", nodes=[
+        {"id": "s", "kind": "trigger"},
+        {"id": "p", "kind": "place_structure", "params": {"structure": "hut", "where": "here"}},
+        {"id": "g", "kind": "go_to_dimension", "params": {"dimension": "crystal_world"}},
+        {"id": "h", "kind": "go_to_dimension", "params": {"dimension": "minecraft:the_nether"}},
+    ], links=[["s", "next", "p"], ["p", "next", "g"], ["g", "next", "h"]]))
     store.save(AdvancementElement("smoke_root", "", title="Smoke tests", description="Root", icon="ruby",
                                   trigger="join", background="adventure"))
     store.save(AdvancementElement("get_ruby", "", title="Shiny", icon="ruby", trigger="obtain_item", target="ruby",
@@ -174,7 +221,8 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
 
     for key, word in (("gem", "Smoky Quartz"), ("metal", "Tin"), ("lamp", "Sky"), ("lucky", "Lucky"),
                       ("welcome", "Hello from the smoke test!"), ("guide", "Survival"),
-                      ("tools", "Smoky Quartz"), ("food", "Berry Pie"), ("mob", "Smoke Brute")):
+                      ("tools", "Smoky Quartz"), ("food", "Berry Pie"), ("mob", "Smoke Brute"),
+                      ("dimension", "Dream Realm")):
         starters.add_to(store, starters.build(key, word, starters.STARTERS[key].default_color, "Smoke"))
     ws.regenerate(settings)
 
@@ -236,6 +284,22 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "setblock 5 -50 0 smoke_mod:ruby_block": "Changed the block",
         # The studio-made iron pickaxe is the right tool for a block that needs iron.
         "loot spawn 0 -45 0 mine 5 -50 0 smoke_mod:ruby_pickaxe": "Dropped 1",
+        # Structures: one from a structure block file, one converted from WorldEdit.
+        "place template smoke_mod:hut 10 -60 10": "Loaded template",
+        "execute if block 11 -59 11 minecraft:chest": "Test passed",
+        "place template smoke_mod:gold_pillar 14 -60 10": "Loaded template",
+        "execute if block 14 -59 10 minecraft:glass": "Test passed",
+        # Dimensions: their biomes are there, and the go-to functions move entities into them.
+        "execute in smoke_mod:crystal_world run locate biome smoke_mod:crystal_meadow": "The nearest",
+        "execute in smoke_mod:ember_world run locate biome smoke_mod:ember_grove": "The nearest",
+        "execute in smoke_mod:dream_realm run locate biome smoke_mod:dream_realm_lands": "The nearest",
+        "summon minecraft:armor_stand 0 -45 0 {Tags:[\"traveller\"],NoGravity:1b}": "Summoned",
+        "summon minecraft:armor_stand 0 -45 0 {Tags:[\"nether_traveller\"],NoGravity:1b}": "Summoned",
+        "execute as @e[tag=traveller] run function smoke_mod:go/crystal_world": "",
+        "execute as @e[tag=nether_traveller] run function smoke_mod:go/ember_world": "",
+        "execute in smoke_mod:crystal_world if entity @e[tag=traveller,x=0,y=0,z=0,distance=..500]": "Test passed",
+        "execute in smoke_mod:ember_world if entity @e[tag=nether_traveller,x=0,y=0,z=0,distance=..500]":
+            "Test passed",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:

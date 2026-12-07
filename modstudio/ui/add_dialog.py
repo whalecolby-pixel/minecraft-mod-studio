@@ -10,7 +10,7 @@ from modstudio.ui.widgets import ActionCard, label
 
 GROUPS = [
     ("The basics", ("item", "block", "recipe", "sound")),
-    ("The world", ("ore", "mob")),
+    ("The world", ("ore", "mob", "biome", "dimension", "structure")),
     ("Rewards and goals", ("loot", "advancement")),
     ("Behaviour", ("event", "screen", "config")),
     ("Advanced (needs some Java)", ("packet", "mixin")),

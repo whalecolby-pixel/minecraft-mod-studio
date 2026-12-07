@@ -94,6 +94,7 @@ def element_context(elements: list[Element]) -> dict:
         "events": [e for e in elements if e.type == "event"],
         "screens": [e for e in elements if e.type == "screen"],
         "configs": [e for e in elements if e.type == "config"],
+        "biomes": [e for e in elements if e.type == "biome"],
         "packets": [e for e in elements if e.type == "packet"],
         "mixins": [e for e in elements if e.type == "mixin"],
         "ores": [e for e in elements if e.type == "ore"],
@@ -158,6 +159,31 @@ def check_pack_support(pack: str, elements: list[Element], project: Project) -> 
                 mob = node.get("params", {}).get("mob", "")
                 if node.get("kind") == "spawn_mob" and mob not in mobs:
                     problems.append(f"{element.name}.json: there is no mob named {mob!r}.")
+    biomes = {e.name for e in elements if e.type == "biome"}
+    dimensions = {e.name for e in elements if e.type == "dimension"}
+    structures = {e.name for e in elements if e.type == "structure"}
+    from modstudio.core.worldgen import mixed_realms
+
+    biome_bases = {e.name: e.base for e in elements if e.type == "biome"}
+    for element in elements:
+        if element.type == "dimension" and mixed_realms(element.biomes, biome_bases):
+            problems.append(f"{element.name}.json: Overworld, Nether and End biomes cannot share one dimension "
+                            "(Minecraft cannot fit their trees and plants together). Use biomes from one of them.")
+        refs = (element.biomes if element.type == "dimension" else
+                element.places if element.type == "structure" and element.generate else [])
+        for ref in refs:
+            if ":" not in ref and not ref.startswith("#") and ref not in biomes:
+                problems.append(f"{element.name}.json: there is no biome named {ref!r}.")
+        if element.type == "event":
+            for node in element.nodes:
+                params = node.get("params", {})
+                if node.get("kind") == "go_to_dimension":
+                    target = params.get("dimension", "")
+                    if ":" not in target and target not in dimensions:
+                        problems.append(f"{element.name}.json: there is no dimension named {target!r}.")
+                if node.get("kind") == "place_structure" and params.get("structure", "") not in structures:
+                    problems.append(f"{element.name}.json: there is no structure named "
+                                    f"{params.get('structure', '')!r}.")
     for element in elements:
         if element.type == "mob" and element.drops and element.drops not in mob_loot:
             problems.append(f"{element.name}.json: drops {element.drops!r} is not one of your 'What a mob drops' "
@@ -293,6 +319,10 @@ class Workspace:
             source = store.sound_for(element.name)
             return [_copy_if_changed(source.read_bytes(), assets / "sounds" / f"{element.name}.ogg")] \
                 if source.exists() else []
+        if element.type == "structure":
+            source = store.structure_for(element.name)
+            target = self.root / "src/main/resources" / element.nbt_path(self.project.mod_id, self.project.mc_version)
+            return [_copy_if_changed(source.read_bytes(), target)] if source.exists() else []
         if element.type not in ("item", "block"):
             return []
         folder = assets / "textures" / ("block" if element.type == "block" else "item")

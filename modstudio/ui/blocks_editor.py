@@ -254,12 +254,13 @@ class TrashZone(QLabel):
 class BlocksEditor(QDialog):
     def __init__(self, store: ElementStore, screens: list[str], mod_items: list[str], event: EventElement | None = None,
                  parent: QWidget | None = None, settings: list[str] | None = None, mobs: list[str] | None = None,
-                 draft: EventElement | None = None):
+                 draft: EventElement | None = None, lists: dict[str, list[str]] | None = None):
         super().__init__(parent)
         self.store = store
         self.screens = screens
         self.settings = settings or []
         self.mobs = mobs or []
+        self.lists = {"setting": self.settings, "mob": self.mobs, "screen": self.screens, **(lists or {})}
         self.mod_items = mod_items
         self.original = event
         self.switch_to_graph: EventElement | None = None
@@ -349,10 +350,10 @@ class BlocksEditor(QDialog):
             widget.setRange(0, 100)
             widget.setValue(float(value or 0))
             widget.valueChanged.connect(on_change)
-        elif ptype.startswith("choice:") or ptype in ("screen", "setting", "mob"):
+        elif ptype.startswith("choice:") or ptype in self.lists:
             widget = QComboBox()
             options = (ptype.split(":", 1)[1].split("|") if ptype.startswith("choice:")
-                       else {"setting": self.settings, "mob": self.mobs, "screen": self.screens}[ptype])
+                       else self.lists[ptype])
             widget.addItems(options)
             if value in options:
                 widget.setCurrentText(str(value))

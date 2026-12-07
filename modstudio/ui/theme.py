@@ -47,6 +47,9 @@ KIND_COLORS = {
     "advancement": "#7be0c3",
     "config": "#b0c4de",
     "mob": "#7fd36b",
+    "biome": "#8fd14f",
+    "dimension": "#a66bff",
+    "structure": "#d9a066",
 }
 
 PALETTES = {

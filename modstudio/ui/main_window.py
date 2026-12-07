@@ -265,7 +265,8 @@ class MainWindow(QMainWindow):
         self.btn_delete_element.setToolTip("Items and blocks of an imported mod are removed in its code."
                                            if imported and element and element.type != "recipe" else "")
         self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore", "loot",
-                                                                    "advancement", "mob"))
+                                                                    "advancement", "mob", "dimension",
+                                                                    "structure"))
         self.btn_view_3d.setVisible(bool(element) and element.type in ("item", "block"))
         if element:
             name = element.display_name or element.name
@@ -513,14 +514,14 @@ class MainWindow(QMainWindow):
             texts = {key: self.consoles.text(key) for key in INSTANCES}
             CrashDialog(self.workspace, self.settings, texts, instance, self, on_action=self.crash_action).exec()
 
-    def _event_dialog(self, store, screens, content, element, settings, mobs):
+    def _event_dialog(self, store, screens, content, element, settings, mobs, lists=None):
         """Events open as Scratch-style blocks, unless they have steps the blocks cannot show."""
         from modstudio.core.logic_blocks import unreachable
         from modstudio.ui.blocks_editor import BlocksEditor
 
         if element is not None and unreachable(element):
-            return EventEditor(store, screens, content, element, self, settings=settings, mobs=mobs)
-        return BlocksEditor(store, screens, content, element, self, settings=settings, mobs=mobs)
+            return EventEditor(store, screens, content, element, self, settings=settings, mobs=mobs, lists=lists)
+        return BlocksEditor(store, screens, content, element, self, settings=settings, mobs=mobs, lists=lists)
 
     def crash_action(self, action: str) -> None:
         """A fix button in the crash explainer."""
@@ -865,6 +866,28 @@ class MainWindow(QMainWindow):
             hint = ("Press Reload textures & recipes on the Test page, then Try in game."
                     if kind in ("loot", "mob") else
                     "Press Reload textures & recipes on the Test page; press L in the game.")
+        elif kind in ("biome", "dimension", "structure"):
+            from modstudio.ui.worldgen_dialogs import BiomeDialog, DimensionDialog, StructureDialog
+
+            try:
+                existing = store.load_all()
+            except ElementError:
+                existing = []
+            my_biomes = [e.name for e in existing if e.type == "biome"]
+            project = self.workspace.project
+            if kind == "biome":
+                dialog = BiomeDialog(store, project.mc_version, element, self)
+            elif kind == "dimension":
+                dialog = DimensionDialog(store, my_biomes, element, self,
+                                         biome_bases={e.name: e.base for e in existing if e.type == "biome"})
+            else:
+                dialog = StructureDialog(store, my_biomes, project.mod_id, project.mc_version, element, self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            saved = dialog.element()
+            hint = {"biome": "Put it in a dimension to visit it (Add > Dimension).",
+                    "dimension": "Restart the game, then press Try in game to go there.",
+                    "structure": "Press Reload textures & recipes, then Try in game to place one."}[kind]
         elif kind in ("event", "screen", "packet", "mixin", "ore", "config"):
             try:
                 existing = store.load_all()
@@ -875,8 +898,11 @@ class MainWindow(QMainWindow):
             content = [e.name for e in existing if e.type in ("item", "block")]
             blocks = [e.name for e in existing if e.type == "block"]
             mobs = [e.name for e in existing if e.type == "mob"]
+            from modstudio.core.worldgen import VANILLA_DIMENSIONS
+            lists = {"dimension": [e.name for e in existing if e.type == "dimension"] + list(VANILLA_DIMENSIONS),
+                     "structure": [e.name for e in existing if e.type == "structure"]}
             dialog = {
-                "event": lambda: self._event_dialog(store, screens, content, element, settings, mobs),
+                "event": lambda: self._event_dialog(store, screens, content, element, settings, mobs, lists),
                 "config": lambda: ConfigDialog(store, element, self),
                 "screen": lambda: ScreenDesigner(store, screens, element, self),
                 "packet": lambda: PacketDialog(store, element, self),
@@ -890,11 +916,11 @@ class MainWindow(QMainWindow):
                 draft = getattr(dialog, "switch_to_graph", None)
                 if draft is not None:
                     dialog = EventEditor(store, screens, content, element, self, settings=settings, mobs=mobs,
-                                         draft=draft)
+                                         draft=draft, lists=lists)
                 else:
                     from modstudio.ui.blocks_editor import BlocksEditor
                     dialog = BlocksEditor(store, screens, content, element, self, settings=settings, mobs=mobs,
-                                          draft=dialog.switch_to_blocks)
+                                          draft=dialog.switch_to_blocks, lists=lists)
                 result = dialog.exec()
             if result != QDialog.Accepted:
                 return
@@ -969,6 +995,11 @@ class MainWindow(QMainWindow):
         elif element.type == "mob":
             self.send_commands([f"execute at @p positioned ^ ^ ^3 run function "
                                 f"{self.workspace.project.mod_id}:{element.function_path}"])
+        elif element.type == "dimension":
+            self.send_commands([f"execute as @p run function {self.workspace.project.mod_id}:{element.function_path}"])
+        elif element.type == "structure":
+            self.send_commands([f"execute at @p rotated as @p positioned ^ ^ ^3 run "
+                                f"{element.place_command(self.workspace.project.mod_id)}"])
         else:
             count = 64 if element.type == "block" else getattr(element, "stack_size", 64)
             if getattr(element, "item_kind", "plain") in ("sword", "pickaxe", "axe", "shovel"):

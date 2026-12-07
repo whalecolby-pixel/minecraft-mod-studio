@@ -194,6 +194,35 @@ def _mob(name: str, word: str, _color: str, _mod: str) -> Made:
     return [(loot, None), (mob, None)]
 
 
+def _lighter(color: str, amount: float) -> str:
+    rgb = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(c + (255 - c) * amount):02x}" for c in rgb)
+
+
+def _dimension(name: str, word: str, color: str, _mod: str) -> Made:
+    """A floating-island world in its own biome, and a key that takes you there (sneak to come back)."""
+    from modstudio.core.worldgen import BiomeElement, DimensionElement
+
+    title = word.strip().title()
+    biome = BiomeElement(f"{name}_lands", f"{title} Lands", base="cherry_grove", sky_color=_lighter(color, 0.55),
+                         fog_color=_lighter(color, 0.75), grass_color=color, foliage_color=_lighter(color, 0.2),
+                         water_color=_lighter(color, 0.35), mobs="no_monsters")
+    dimension = DimensionElement(name, title, terrain="floating_islands", biomes=[biome.name])
+    key = ItemElement(f"{name}_key", f"{title} Key", stack_size=1, rarity="rare")
+    nodes = [{"id": "s", "kind": "sneaking", "params": {}, "x": 220, "y": 0},
+             {"id": "home", "kind": "go_to_dimension", "params": {"dimension": "minecraft:overworld"},
+              "x": 440, "y": -60},
+             {"id": "go", "kind": "go_to_dimension", "params": {"dimension": dimension.name}, "x": 440, "y": 60},
+             {"id": "m", "kind": "message", "params": {"text": f"Welcome to {title}! Sneak and use the key to go home."},
+              "x": 660, "y": 60}]
+    event = EventElement(f"{name}_key_used", f"{title} key is used", trigger="item_used", target=key.name,
+                         nodes=nodes, links=[["start", "next", "s"], ["s", "yes", "home"], ["s", "no", "go"],
+                                             ["go", "next", "m"]])
+    recipe = RecipeElement(f"{name}_key_recipe", "", recipe_type="shaped", pattern=[" E ", " G ", " G "],
+                           key={"E": "minecraft:ender_pearl", "G": "minecraft:gold_ingot"}, result=key.name)
+    return [(biome, None), (dimension, None), (key, pixel_art.picture("key", color)), (event, None), (recipe, None)]
+
+
 STARTERS: dict[str, Starter] = {s.key: s for s in (
     Starter("gem", "A new gem and its ore", "A gem, its ore, a storage block, recipes and ore veins underground.", "ore", "Gem name", "Ruby", "#e0245e",
             ("item", "block", "recipe", "ore"), _ore_set),
@@ -205,6 +234,9 @@ STARTERS: dict[str, Starter] = {s.key: s for s in (
             "sparkle", "Food name", "Berry Pie", "#d94a6a", ("item", "recipe"), _food),
     Starter("mob", "A new mob", "A big, tough zombie boss with a sword, a helmet and its own treasure drops.",
             "mob", "Mob name", "Ruby Brute", "#7fd36b", ("mob", "loot"), _mob),
+    Starter("dimension", "A new dimension", "A world of floating islands in your colours, and a key that "
+            "takes you there and back.", "portal", "World name", "Sky Realm", "#ff8fc8",
+            ("biome", "dimension", "item", "event", "recipe"), _dimension),
     Starter("lamp", "A glowing lamp", "A bright block that lights up the area, with a recipe.",
             "bolt", "Lamp colour word", "Sky", "#5ec8ff", ("block", "recipe"), _lamp),
     Starter("lucky", "A lucky block", "Break it for a surprise: diamonds, gold, or a zombie!",

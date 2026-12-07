@@ -99,6 +99,16 @@ def _draw(p: QPainter, name: str) -> None:  # noqa: C901 - one branch per icon
         p.drawRect(QRectF(7.5, 7.5, 3, 3))
         p.drawRect(QRectF(13.5, 7.5, 3, 3))
         p.drawPath(_path([(10.5, 12.5), (13.5, 12.5), (13.5, 17), (12, 15.5), (10.5, 17)], True))
+    elif name == "leaf":
+        p.drawPath(_path([(5, 19), (5.5, 11), (11, 5), (19.5, 4.5), (19, 13), (13, 18.5), (5, 19)], True))
+        p.drawLine(QPointF(5, 19), QPointF(14, 10))
+    elif name == "portal":
+        p.drawRoundedRect(QRectF(6, 2.5, 12, 19), 2, 2)
+        p.drawEllipse(QPointF(12, 12), 3, 5)
+    elif name == "house":
+        p.drawPath(_path([(3.5, 11), (12, 3.5), (20.5, 11)]))
+        p.drawPath(_path([(6, 9.5), (6, 20.5), (18, 20.5), (18, 9.5)]))
+        p.drawRect(QRectF(10, 14, 4, 6.5))
     elif name == "sliders":
         for y, knob in ((6, 15), (12, 8), (18, 13)):
             p.drawLine(QPointF(3.5, y), QPointF(20.5, y))

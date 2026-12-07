@@ -51,12 +51,21 @@ the project's loader):
   blocks hold yes and no stacks), or the same event as a node graph. Pick a trigger (block broken, block or item
   used, player joins, mob killed), add checks (chance, sneaking, holding an item, creative)
   and actions (message, give, sound, effect, lightning, explosion, place block, spawn mob,
-  experience, any command, open a screen, spawn one of your mobs, check a setting).
+  experience, any command, open a screen, spawn one of your mobs, check a setting, go to a
+  dimension, place a structure).
   Compiles to Java for each loader.
 - **Loot tables and advancements**: weighted pools for chests, gifts and mob drops; goals
   with a toast preview, parents, rewards and triggers.
 - **Mobs**: your own mob built on a vanilla one: name, health, speed, damage, size, gear,
   drops. Spawn it with Try in Game, an event, or `/function <mod>:spawn/<name>`.
+- **Biomes**: start from a vanilla biome (its trees, plants and ores for your exact Minecraft
+  version) and change the sky, fog, water, grass and leaf colours, weather and mobs.
+- **Dimensions**: a world of its own (normal, huge mountains, floating islands, one giant
+  cave, Nether-like, End islands or flat) filled with up to six biomes. Players travel with the
+  "Go to a dimension" event action, Try in Game, or `/execute as <player> run function <mod>:go/<name>`.
+- **Structures**: import a build saved with a structure block (`.nbt`) or WorldEdit (`.schem`,
+  converted for you). Place it with an event or `/place template`, and let it generate by
+  itself in chosen biomes (rare, sometimes or often).
 - **Settings pages**: options players change in an in-game screen, saved to
   `config/<mod>-<page>.properties` and readable from events and code.
 - **Translations**: one table for names in other languages.

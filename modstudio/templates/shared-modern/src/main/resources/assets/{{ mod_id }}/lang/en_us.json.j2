@@ -4,6 +4,7 @@
 {% for b in blocks %}{% set _ = entries.append(("block." ~ mod_id ~ "." ~ b.name, b.display_name)) %}{% endfor %}
 {% for i in items %}{% set _ = entries.append(("item." ~ mod_id ~ "." ~ i.name, i.display_name)) %}{% endfor %}
 {% for s in sounds %}{% set _ = entries.append(("subtitles." ~ mod_id ~ "." ~ s.name, s.display_name)) %}{% endfor %}
+{% for b in biomes %}{% set _ = entries.append(("biome." ~ mod_id ~ "." ~ b.name, b.display_name)) %}{% endfor %}
 {% for key, value in entries %}
   {{ key | tojson }}: {{ value | tojson }}{{ "," if not loop.last }}
 {% endfor %}

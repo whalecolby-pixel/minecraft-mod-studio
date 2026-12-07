@@ -76,6 +76,8 @@ def english_entries(project, elements) -> dict[str, tuple[str, str]]:
             entries[f"item.{mod}.{e.name}"] = ("Item", e.display_name)
         elif e.type == "sound":
             entries[f"subtitles.{mod}.{e.name}"] = ("Sound subtitle", e.display_name)
+        elif e.type == "biome":
+            entries[f"biome.{mod}.{e.name}"] = ("Biome", e.display_name)
     return entries
 
 

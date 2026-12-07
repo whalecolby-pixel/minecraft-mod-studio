@@ -56,6 +56,9 @@ NODE_SPECS: dict[str, tuple[str, str, list[tuple[str, str, str, object]]]] = {
                                              ("where", "Where", "choice:here|above", "above")]),
     "summon": ("Spawn a mob", "action", [("entity", "Mob", "entity", "minecraft:pig")]),
     "spawn_mob": ("Spawn one of my mobs", "action", [("mob", "My mob", "mob", "")]),
+    "go_to_dimension": ("Go to a dimension", "action", [("dimension", "Dimension", "dimension", "")]),
+    "place_structure": ("Place a structure", "action", [("structure", "Structure", "structure", ""),
+                                                      ("where", "Where", "choice:here|in front", "in front")]),
     "xp": ("Give experience", "action", [("amount", "Points", "int", 10)]),
     "command": ("Run a command", "action", [("command", "Command", "text", "say hi")]),
     "open_screen": ("Open a screen", "action", [("screen", "Screen", "screen", "")]),
@@ -144,6 +147,11 @@ class EventElement(Element):
                     problems.append(f"Open a screen: there is no screen named {params.get('screen')!r}.")
             if kind == "spawn_mob" and not NAME_RE.match(str(params.get("mob", ""))):
                 problems.append("Spawn one of my mobs: pick one of your mobs (make one with Add > Mob).")
+            if kind == "go_to_dimension" and not re.match(r"^(minecraft:[a-z_]+|[a-z][a-z0-9_]*)$",
+                                                          str(params.get("dimension", ""))):
+                problems.append("Go to a dimension: pick a dimension (make your own with Add > Dimension).")
+            if kind == "place_structure" and not NAME_RE.match(str(params.get("structure", ""))):
+                problems.append("Place a structure: pick one of your structures (import one with Add > Structure).")
             if kind == "setting_on":
                 setting = str(params.get("setting", ""))
                 if not re.match(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$", setting):
@@ -183,6 +191,15 @@ class EventElement(Element):
             return f"summon {nid('entity')} ~ ~1 ~"
         if kind == "spawn_mob":
             return f"execute positioned ~ ~1 ~ run function {mod_id}:spawn/{p.get('mob', '')}"
+        if kind == "go_to_dimension":
+            target = str(p.get("dimension", ""))
+            if ":" in target:
+                from modstudio.core.worldgen import go_to_command
+                return go_to_command(target, mod_id)
+            return f"function {mod_id}:go/{target}"
+        if kind == "place_structure":
+            where = "^ ^ ^2" if p.get("where") == "in front" else "~ ~ ~"
+            return f"execute positioned {where} run place template {mod_id}:{p.get('structure', '')}"
         if kind == "xp":
             return f"experience add @s {int(float(p.get('amount', 1)))} points"
         if kind == "command":
