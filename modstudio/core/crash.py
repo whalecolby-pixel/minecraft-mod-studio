@@ -18,6 +18,9 @@ class Finding:
     title: str
     advice: str
     evidence: str = ""
+    # Buttons the explainer offers: (label, action). Actions: "code:<relative path>:<line>",
+    # "element:<name>", "settings", "rebuild", "stop_all", "mods", "java".
+    actions: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -52,8 +55,38 @@ def load_crash(workspace_root: Path, instance: str, console_text: str = "") -> C
     return None
 
 
+# Buttons for the plain patterns below, by title start.
+PATTERN_ACTIONS = {
+    "Wrong Java version": [("Open Java settings", "java")],
+    "A port is already in use": [("Stop everything", "stop_all")],
+    "A required mod is missing": [("Open the Mods tab", "mods")],
+    "Missing or unsupported mandatory dependency": [("Open the Mods tab", "mods")],
+    "Incompatible mods": [("Open the Mods tab", "mods")],
+    "Missing model or texture": [("Rebuild project files", "rebuild")],
+    "Mod metadata file problem": [("Rebuild project files", "rebuild")],
+    "Something was registered twice": [("Rebuild project files", "rebuild")],
+}
+
 # (regex, title, advice) - advice may use {0}, {1} for the regex groups.
 PATTERNS: list[tuple[str, str, str]] = [
+    (r"Couldn't (?:parse|load) (?:data file|element) ([\w.\-]+:[\w/.\-]+)",
+     "A data file is broken: {0}",
+     "A recipe, loot table, advancement or tag the game could not read. Open it in the studio and save it "
+     "again, or fix the JSON on the Code page."),
+    (r"Failed to load function ([\w.\-]+:[\w/.\-]+)",
+     "A function file has a mistake: {0}",
+     "Usually a mob or command with data this Minecraft version does not understand. Open it in the studio "
+     "and save it again."),
+    (r'Cannot invoke "([^"]+)" because "?([^"\n]+?)"? is null',
+     "Something was missing (null) when the code ran",
+     "The code called {0} but {1} did not exist yet. Check that it is set before it is used, for example "
+     "that the player or level is not null."),
+    (r"java\.lang\.ArrayIndexOutOfBoundsException: (?:Index )?(-?\d+)",
+     "A list was read past its end (index {0})",
+     "The code asked for an entry that is not there. Check the loop or the list size."),
+    (r"java\.lang\.ClassCastException: class ([\w.$]+) cannot be cast to class ([\w.$]+)",
+     "Wrong kind of object: {0} is not a {1}",
+     "The code treated one thing as another. Check with instanceof before casting."),
     (r"(?:InvalidInjectionException|InvalidMixinException)[^\n]*?([\w.$]+Mixin)",
      "A mixin could not be applied: {0}",
      "The class or method name in the Mixin designer is wrong for this Minecraft version (or the method's "
@@ -124,6 +157,79 @@ PATTERNS: list[tuple[str, str, str]] = [
 ]
 
 
+FRAME_RE = re.compile(r"at ([\w.$]+)\.([\w$<>]+)\(([\w$]+\.java):(\d+)\)")
+COMPILE_RE = re.compile(r"((?:[A-Za-z]:)?[^\s:]+\.java):(\d+): error: (.+)")
+
+
+def java_source(root: Path, class_name: str) -> Path | None:
+    """The .java file under src/ (any source set) for a fully qualified class name."""
+    rel = Path(*class_name.split("$")[0].split(".")).with_suffix(".java")
+    src = root / "src"
+    if not src.is_dir():
+        return None
+    for set_dir in sorted(src.iterdir()):
+        candidate = set_dir / "java" / rel
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def element_for_class(simple_name: str, elements: list) -> str:
+    """Which studio element a generated class comes from ("" when none)."""
+    for element in elements:
+        names = {getattr(element, "class_name", ""), getattr(element, "config_class", "")}
+        if simple_name in names - {""}:
+            return element.name
+    return ""
+
+
+def locate(report: CrashReport, root: Path, package: str, elements: list | None = None) -> CrashReport:
+    """Point at the user's own code: the first stack frame in the mod's package, or a compile error.
+
+    Adds a finding with buttons that open the file at the line (and the studio element it came from).
+    """
+    elements = elements or []
+    for match in COMPILE_RE.finditer(report.text):
+        path = Path(match.group(1))
+        if not path.is_absolute():
+            path = root / path
+        try:
+            rel = path.resolve().relative_to(root.resolve())
+        except (ValueError, OSError):
+            continue
+        line = int(match.group(2))
+        actions = [(f"Open {path.name} at line {line}", f"code:{rel.as_posix()}:{line}")]
+        owner = element_for_class(path.stem, elements)
+        if owner:
+            actions.append((f"Edit {owner} in the studio", f"element:{owner}"))
+        report.findings.insert(0, Finding(f"The build stopped at {path.name}, line {line}", match.group(3).strip(),
+                                          match.group(0).strip()[:240], actions))
+        return report
+    if not package:
+        return report
+    for match in FRAME_RE.finditer(report.text):
+        cls, method, file_name, line = match.group(1), match.group(2), match.group(3), int(match.group(4))
+        if not (cls == package or cls.startswith(package + ".")):
+            continue
+        simple = cls.rsplit(".", 1)[-1].split("$")[0]
+        source = java_source(root, cls)
+        actions = []
+        if source:
+            actions.append((f"Open {file_name} at line {line}", f"code:{source.relative_to(root).as_posix()}:{line}"))
+        owner = element_for_class(simple, elements)
+        where = f"in {simple}.{method}" + (f" (made from {owner})" if owner else "")
+        if owner:
+            actions.append((f"Edit {owner} in the studio", f"element:{owner}"))
+        elif simple in ("ModContent", "ModEvents"):
+            where += ", code the studio writes from your items, blocks and events"
+        report.findings.insert(0, Finding(
+            f"It happened in your mod's code, {file_name} line {line}",
+            f"The first line of your own code in the error is {where}. Start looking there.",
+            match.group(0).strip()[:240], actions))
+        break
+    return report
+
+
 def analyze(report: CrashReport) -> CrashReport:
     seen = set()
     for pattern, title, advice in PATTERNS:
@@ -136,7 +242,8 @@ def analyze(report: CrashReport) -> CrashReport:
             continue
         seen.add(finding_title)
         line = match.group(0).strip().splitlines()[0][:240]
-        report.findings.append(Finding(finding_title, advice.format(*groups) if groups else advice, line))
+        actions = next((list(a) for start, a in PATTERN_ACTIONS.items() if finding_title.startswith(start)), [])
+        report.findings.append(Finding(finding_title, advice.format(*groups) if groups else advice, line, actions))
     if not report.findings:
         first = re.search(r"^.*(?:Exception|Error)[^\n]*$", report.text, re.MULTILINE)
         if first:

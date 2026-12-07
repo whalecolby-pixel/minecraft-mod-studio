@@ -60,6 +60,15 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     store = ws.element_store
     store.save(ItemElement("ruby", "Ruby", creative_tab="ingredients", rarity="rare", fire_resistant=True))
     store.save(ItemElement("ruby_dust", "Ruby Dust", stack_size=16))
+    store.save(ItemElement("ruby_sword", "Ruby Sword", item_kind="sword", tool_tier="diamond", attack_damage=4))
+    store.save(ItemElement("ruby_pickaxe", "Ruby Pickaxe", item_kind="pickaxe", tool_tier="iron",
+                           attack_damage=1, attack_speed=-2.8))
+    store.save(ItemElement("ruby_axe", "Ruby Axe", item_kind="axe", tool_tier="stone", attack_damage=7,
+                           attack_speed=-3.2))
+    store.save(ItemElement("ruby_shovel", "Ruby Shovel", item_kind="shovel", tool_tier="gold",
+                           attack_damage=1.5, attack_speed=-3.0))
+    store.save(ItemElement("ruby_apple", "Ruby Apple", item_kind="food", nutrition=6, saturation=1.2,
+                           always_edible=True, rarity="uncommon"))
     store.save(BlockElement("ruby_block", "Block of Ruby", tool_level="iron", light_level=7))
     store.save(BlockElement("soft_dirt", "Soft Dirt", tool="shovel", requires_tool=False, sound="gravel",
                             creative_tab="natural_blocks", drops="item", drop_item="ruby_dust", drop_min=1,
@@ -85,6 +94,22 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
                              key={"P": "#minecraft:planks", "R": "ruby"}, result="ruby_lamp"))
     store.save(RecipeElement("dust_cutting", "", recipe_type="stonecutting", ingredients=["ruby_block"],
                              result="ruby_dust", count=4))
+    # A settings page, checked by an event (server side) and opened from an item (client side).
+    from modstudio.core.config_element import ConfigElement
+
+    store.save(ConfigElement("smoke_settings", "Smoke Settings", options=[
+        {"key": "lucky_drops", "label": "Lucky drops", "type": "bool", "default": True},
+        {"key": "veins", "label": "Ore veins", "type": "int", "default": 6, "min": 0, "max": 20, "step": 1},
+        {"key": "boost", "label": "Speed boost", "type": "decimal", "default": 0.5, "min": 0, "max": 2,
+         "step": 0.1},
+        {"key": "mode", "label": "Difficulty", "type": "choice", "default": "normal",
+         "choices": ["easy", "normal", "hard"]}]))
+    store.save(EventElement("settings_check", "", trigger="item_used", target="ruby_dust", nodes=[
+        {"id": "s", "kind": "trigger"},
+        {"id": "c", "kind": "setting_on", "params": {"setting": "smoke_settings.lucky_drops"}},
+        {"id": "m", "kind": "message", "params": {"text": "Lucky drops are on"}},
+        {"id": "o", "kind": "open_screen", "params": {"screen": "smoke_settings"}},
+    ], links=[["s", "next", "o"], ["o", "next", "c"], ["c", "yes", "m"]]))
     # Milestone 7 designers: these must compile on every loader and load in the server.
     store.save(EventElement("lucky_dirt", "", trigger="block_broken", target="soft_dirt", nodes=[
         {"id": "s", "kind": "trigger"},
@@ -117,6 +142,88 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     if "mixin" not in unsupported:
         store.save(MixinElement("server_start", "", target_class="net.minecraft.server.dedicated.DedicatedServer",
                                 method="initServer", returns="boolean", log_message="[smoke] mixin applied"))
+    from modstudio.core.data_elements import AdvancementElement, LootTableElement
+
+    store.save(LootTableElement("treasure", "Treasure", pools=[
+        {"rolls_min": 2, "rolls_max": 4, "entries": [{"item": "ruby", "weight": 5, "min": 1, "max": 3},
+                                                     {"item": "minecraft:diamond", "weight": 1},
+                                                     {"item": "", "weight": 2}]}]))
+    store.save(LootTableElement("zombie_loot", "Zombie loot", kind="mob", pools=[
+        {"rolls_min": 1, "rolls_max": 1, "entries": [{"item": "ruby", "weight": 1}]}]))
+    from modstudio.core.mob_element import MobElement
+
+    store.save(MobElement("ruby_zombie", "Ruby Zombie", health=40, speed=1.5, attack_damage=6, size=1.5,
+                          glowing=True, main_hand="ruby_sword", helmet="minecraft:iron_helmet", drops="zombie_loot"))
+    store.save(MobElement("tiny_cow", "Tiny Cow", base="minecraft:cow", health=4, baby=True))
+    store.save(EventElement("spawn_check", "", trigger="block_broken", target="ruby_lamp", nodes=[
+        {"id": "s", "kind": "trigger"},
+        {"id": "m", "kind": "spawn_mob", "params": {"mob": "ruby_zombie"}},
+    ], links=[["s", "next", "m"]]))
+    # World generation: biomes, dimensions and structures (.nbt and a converted WorldEdit .schem).
+    from modstudio.core import nbt, worldgen
+
+    store.save(worldgen.BiomeElement("crystal_meadow", "Crystal Meadow", base="plains", sky_color="#ff88cc",
+                                     fog_color="#ffd0ee", water_color="#00ffee", grass_color="#55ddff",
+                                     foliage_color="#3399ff", weather="snow", mobs="no_monsters"))
+    store.save(worldgen.BiomeElement("ember_grove", "Ember Grove", base="crimson_forest", fog_color="#661100",
+                                     mobs="none"))
+    store.save(worldgen.DimensionElement("crystal_world", "Crystal World", terrain="normal",
+                                         biomes=["crystal_meadow", "minecraft:forest"]))
+    store.save(worldgen.DimensionElement("ember_world", "Ember World", terrain="nether", biomes=["ember_grove"]))
+    data_version = worldgen.DATA_VERSIONS.get(mc, max(worldgen.DATA_VERSIONS.values()))
+    I = nbt.Int  # noqa: E741
+    palette = [{"Name": "minecraft:stone"}, {"Name": "minecraft:air"},
+               {"Name": "minecraft:oak_stairs", "Properties": {"facing": "north", "half": "bottom",
+                                                               "shape": "straight", "waterlogged": "false"}},
+               {"Name": "minecraft:chest", "Properties": {"facing": "south", "type": "single",
+                                                          "waterlogged": "false"}}]
+    blocks = []
+    for y in range(3):
+        for z in range(3):
+            for x in range(3):
+                state = 0 if y == 0 else 3 if (x, y, z) == (1, 1, 1) else 2 if y == 2 else 1
+                block = {"pos": nbt.NbtList([I(x), I(y), I(z)], nbt.INT), "state": I(state)}
+                if state == 3:
+                    block["nbt"] = {"id": "minecraft:chest"}
+                blocks.append(block)
+    hut = nbt.dumps({"DataVersion": I(data_version), "size": nbt.NbtList([I(3), I(3), I(3)], nbt.INT),
+                     "palette": nbt.NbtList(palette, nbt.COMPOUND), "blocks": nbt.NbtList(blocks, nbt.COMPOUND),
+                     "entities": nbt.NbtList([], nbt.COMPOUND)})
+    hut, _info = worldgen.read_structure(hut)
+    store.save(worldgen.StructureElement("hut", "Hut", size=[3, 3, 3], generate=True,
+                                         places=["#minecraft:is_overworld", "crystal_meadow"], rarity="common"),
+               structure_data=hut)
+    schem = nbt.dumps({"Schematic": {
+        "Version": I(3), "DataVersion": I(data_version), "Width": nbt.Short(2), "Height": nbt.Short(2),
+        "Length": nbt.Short(1), "Blocks": {
+            "Palette": {"minecraft:gold_block": I(0), "minecraft:glass": I(1)},
+            "Data": nbt.ByteArray([0, 0, 1, 1]), "BlockEntities": nbt.NbtList([], nbt.COMPOUND)}}})
+    pillar, _info = worldgen.read_structure(schem)
+    store.save(worldgen.StructureElement("gold_pillar", "Gold Pillar", size=[2, 2, 1]), structure_data=pillar)
+    store.save(EventElement("travel_check", "", trigger="block_broken", target="ruby_lamp", nodes=[
+        {"id": "s", "kind": "trigger"},
+        {"id": "p", "kind": "place_structure", "params": {"structure": "hut", "where": "here"}},
+        {"id": "g", "kind": "go_to_dimension", "params": {"dimension": "crystal_world"}},
+        {"id": "h", "kind": "go_to_dimension", "params": {"dimension": "minecraft:the_nether"}},
+    ], links=[["s", "next", "p"], ["p", "next", "g"], ["g", "next", "h"]]))
+    store.save(AdvancementElement("smoke_root", "", title="Smoke tests", description="Root", icon="ruby",
+                                  trigger="join", background="adventure"))
+    store.save(AdvancementElement("get_ruby", "", title="Shiny", icon="ruby", trigger="obtain_item", target="ruby",
+                                  parent="smoke_root", xp=5))
+    store.save(AdvancementElement("hunter", "", title="Hunter", icon="minecraft:iron_sword", trigger="kill_mob",
+                                  target="minecraft:zombie", parent="get_ruby", frame="challenge"))
+    store.save(AdvancementElement("snack", "", title="Snack", icon="minecraft:apple", trigger="eat_item",
+                                  target="minecraft:apple", parent="smoke_root", frame="goal"))
+    store.save(AdvancementElement("hot", "", title="Hot", icon="minecraft:netherrack", trigger="enter_dimension",
+                                  target="minecraft:the_nether", parent="smoke_root"))
+    # One of each starter template, with words that do not clash with the elements above.
+    from modstudio.core import starters
+
+    for key, word in (("gem", "Smoky Quartz"), ("metal", "Tin"), ("lamp", "Sky"), ("lucky", "Lucky"),
+                      ("welcome", "Hello from the smoke test!"), ("guide", "Survival"),
+                      ("tools", "Smoky Quartz"), ("food", "Berry Pie"), ("mob", "Smoke Brute"),
+                      ("dimension", "Dream Realm")):
+        starters.add_to(store, starters.build(key, word, starters.STARTERS[key].default_color, "Smoke"))
     ws.regenerate(settings)
 
     build = launcher.gradle_command(target, ["build"], settings, debug=False)
@@ -154,6 +261,8 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
     count = "count:1" if versions.features(mc)["components"] else "Count:1b"
     checks = {
         "forceload add 0 0": "",
+        # Let the forced chunk finish loading, or mobs summoned into it are not found yet.
+        "#wait-load": "",
         "setblock 0 -50 0 smoke_mod:ruby_block": "Changed the block",
         "setblock 1 -50 0 smoke_mod:soft_dirt": "Changed the block",
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby",' + count + '}}': "Summoned",
@@ -163,12 +272,59 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "loot spawn 0 -45 0 mine 1 -50 0 minecraft:diamond_shovel": "Dropped",
         "fill -6 -62 -6 6 -52 6 minecraft:stone": "Successfully filled",
         "place feature smoke_mod:ruby_vein 0 -57 0": "Placed",
+        "setblock 3 -50 0 smoke_mod:smoky_quartz_ore": "Changed the block",
+        "setblock 4 -50 0 smoke_mod:sky_lamp": "Changed the block",
+        # The tin feature must exist. Whether a vein fits depends on world-generation height
+        # data a flat test world may lack, so "Failed to place" still counts as found.
+        "place feature smoke_mod:tin_ore_generation 0 -61 0": ("Placed", "Failed to place"),
+        "recipe give @a smoke_mod:tin_ingot_from_smelting": "",
+        "loot spawn 0 -45 0 loot smoke_mod:chests/treasure": "Dropped",
+        # Monsters vanish on Peaceful (the test server's default).
+        "difficulty easy": "",
+        "execute positioned 0 -45 0 run function smoke_mod:spawn/ruby_zombie": "",
+        "execute positioned 0 -45 0 run function smoke_mod:spawn/tiny_cow": "",
+        'execute if entity @e[type=minecraft:zombie,name="Ruby Zombie"]': "Test passed",
+        'execute if entity @e[type=minecraft:cow,name="Tiny Cow"]': "Test passed",
+        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_sword",' + count + '}}': "Summoned",
+        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_apple",' + count + '}}': "Summoned",
+        "setblock 5 -50 0 smoke_mod:ruby_block": "Changed the block",
+        # The studio-made iron pickaxe is the right tool for a block that needs iron.
+        "loot spawn 0 -45 0 mine 5 -50 0 smoke_mod:ruby_pickaxe": "Dropped 1",
+        # Structures: one from a structure block file, one converted from WorldEdit.
+        "place template smoke_mod:hut 10 -60 10": "Loaded template",
+        "execute if block 11 -59 11 minecraft:chest": "Test passed",
+        "place template smoke_mod:gold_pillar 14 -60 10": "Loaded template",
+        "execute if block 14 -59 10 minecraft:glass": "Test passed",
+        # Dimensions: their biomes are there, and the go-to functions move entities into them.
+        "execute in smoke_mod:crystal_world run locate biome smoke_mod:crystal_meadow": "The nearest",
+        "execute in smoke_mod:ember_world run locate biome smoke_mod:ember_grove": "The nearest",
+        "execute in smoke_mod:dream_realm run locate biome smoke_mod:dream_realm_lands": "The nearest",
+        # Keep the landing area loaded, so the travellers are still there to find afterwards.
+        "execute in smoke_mod:crystal_world run forceload add -48 -48 48 48": "",
+        "execute in smoke_mod:ember_world run forceload add -48 -48 48 48": "",
+        "summon minecraft:pig 0 -45 0 {Tags:[\"traveller\"],Invulnerable:1b,NoAI:1b,PersistenceRequired:1b}":
+            "Summoned",
+        "summon minecraft:pig 0 -45 0 {Tags:[\"nether_traveller\"],Invulnerable:1b,NoAI:1b,PersistenceRequired:1b}":
+            "Summoned",
+        "execute as @e[tag=traveller] run function smoke_mod:go/crystal_world": "",
+        "execute as @e[tag=nether_traveller] run function smoke_mod:go/ember_world": "",
+        # Mobs moved to another dimension arrive a moment later.
+        "#wait-travel": "",
+        "execute in smoke_mod:crystal_world if entity @e[tag=traveller,distance=0..]": "Test passed",
+        "execute in smoke_mod:ember_world if entity @e[tag=nether_traveller,distance=0..]": "Test passed",
+        # Where they ended up (printed to help when the checks above fail).
+        "data get entity @e[tag=traveller,limit=1] Pos": "",
+        "data get entity @e[tag=nether_traveller,limit=1] Pos": "",
     }
     failed = 0
     with RconClient("127.0.0.1", settings.rcon_port, settings.rcon_password, timeout=10) as rcon:
         for command, expected in checks.items():
+            if command.startswith("#wait"):
+                time.sleep(3)
+                continue
             reply = rcon.command(command)
-            ok = expected in reply if expected else True
+            options = expected if isinstance(expected, tuple) else (expected,)
+            ok = any(option in reply for option in options)
             failed += not ok
             print(f"[smoke] /{command} -> {reply!r} {'OK' if ok else 'FAILED'}", flush=True)
     # Recipes and loot tables are only checked when the server loads them: look for their errors.

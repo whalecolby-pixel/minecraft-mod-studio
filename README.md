@@ -28,8 +28,15 @@ numbers, find (Ctrl+F) and save (Ctrl+S); pictures open big with Replace.
 **Make content** (My Mod page; each one is a JSON file in `elements/`, turned into code for
 the project's loader):
 
+- **Starter templates**: one click adds a working set with generated pixel art: a gem and its
+  ore, a metal, a lamp, a lucky block, a welcome message, a guide book, a sword and tools,
+  a food, or a mob boss.
 - **Items and blocks**: stack size, rarity, fire resistance; hardness, blast resistance,
   sound, best tool and tier, light level, presets like "Like an ore". Textures, creative tabs.
+- **Swords, tools and food**: pick the kind (sword, pickaxe, axe, shovel, food), the material
+  and damage or the hunger it fills; the right code is written for each Minecraft version.
+- **Texture painter**: pencil, fill, picker, mirror, undo, 16×16 or 32×32, with templates.
+- **3D view**: spin items and blocks around with the mouse.
 - **Block drops**: itself, another item (amount, Fortune, Silk Touch) or nothing.
 - **3D models**: import a Blockbench `.bbmodel` (or an exported Java model). The studio
   watches the file and re-imports it whenever you save in Blockbench. **Preview & positions**
@@ -40,10 +47,28 @@ the project's loader):
 - **Sounds**: pick an `.ogg` (or `.wav`/`.mp3` with ffmpeg installed); the studio writes
   `sounds.json` and subtitles.
 - **Ore generation**: vein size, veins per chunk, heights, dimension.
-- **Events** ("when … then …"): a node graph. Pick a trigger (block broken, block or item
+- **Events** ("when … then …"): Scratch-style blocks you drag into a stack (yellow "if"
+  blocks hold yes and no stacks), or the same event as a node graph. Pick a trigger (block broken, block or item
   used, player joins, mob killed), add checks (chance, sneaking, holding an item, creative)
   and actions (message, give, sound, effect, lightning, explosion, place block, spawn mob,
-  experience, any command, open a screen). Compiles to Java for each loader.
+  experience, any command, open a screen, spawn one of your mobs, check a setting, go to a
+  dimension, place a structure).
+  Compiles to Java for each loader.
+- **Loot tables and advancements**: weighted pools for chests, gifts and mob drops; goals
+  with a toast preview, parents, rewards and triggers.
+- **Mobs**: your own mob built on a vanilla one: name, health, speed, damage, size, gear,
+  drops. Spawn it with Try in Game, an event, or `/function <mod>:spawn/<name>`.
+- **Biomes**: start from a vanilla biome (its trees, plants and ores for your exact Minecraft
+  version) and change the sky, fog, water, grass and leaf colours, weather and mobs.
+- **Dimensions**: a world of its own (normal, huge mountains, floating islands, one giant
+  cave, Nether-like, End islands or flat) filled with up to six biomes. Players travel with the
+  "Go to a dimension" event action, Try in Game, or `/execute as <player> run function <mod>:go/<name>`.
+- **Structures**: import a build saved with a structure block (`.nbt`) or WorldEdit (`.schem`,
+  converted for you). Place it with an event or `/place template`, and let it generate by
+  itself in chosen biomes (rare, sometimes or often).
+- **Settings pages**: options players change in an in-game screen, saved to
+  `config/<mod>-<page>.properties` and readable from events and code.
+- **Translations**: one table for names in other languages.
 - **Screens**: a drag-and-drop designer for panels with labels, boxes and buttons
   (close, run a command, open another screen).
 - **Packets** (Fabric, NeoForge, Quilt): typed fields, generated payload classes and
@@ -63,8 +88,13 @@ the project's loader):
   you can also add methods and fields).
 - **Mods**: search Modrinth (and CurseForge with an API key), add mods with their
   dependencies, or drop in jars; tick which of Client 1, Client 2 and the Server load each.
-- **Explain Crash**: reads the latest crash report or console, explains known problems in
-  plain words, and can ask Claude (with an Anthropic API key) for a fuller explanation.
+- **Explain a crash**: reads the latest crash report or console, explains known problems in
+  plain words, points at the line of your own code (with a button that opens it, or the
+  studio element it came from), offers fix buttons, and can ask Claude (with an Anthropic API
+  key) for a fuller explanation. Error toasts have an Explain button.
+- **Health check**: tips on heavy content, a live ticks measurement of the test server, and
+  checks for JEI, EMI, Jade, Sodium and other popular mods, which it can add to the test
+  world in one click.
 - **Connect AI**: an MCP server so Claude Desktop or Claude Code can read the project,
   add items, blocks and recipes, import models, build, read logs and run commands.
 
@@ -73,7 +103,14 @@ the project's loader):
 - **Release**: builds the mod for every Minecraft version and loader you tick, each in its
   own copy of the project, starts a test server for each to check the mod loads, and
   collects the jars in `releases/<version>/`.
+- **Publish**: upload the Release jars to Modrinth and CurseForge as a new version, with
+  your own tokens.
+- **Port to another version**: a copy of the mod for another Minecraft version or loader.
 - **Git checkpoints**: Save Checkpoint, Mark Working Build, and two kinds of revert.
+- **GitHub backups**: save points pushed to a private repository on your account, after
+  every save point if you like; "From GitHub" on Home gets a mod back.
+- **Look**: dark or light, five accent colours (Settings).
+- **Guided tutorials**: step-by-step quests on Home with a spotlight on the next button.
 - **Protected regions**: your code between `// <protected-region id="...">` markers
   survives when the studio regenerates a file.
 
@@ -92,6 +129,8 @@ the project's loader):
 git clone <this repo> && cd minecraft-mod-studio
 bash run.sh
 ```
+
+On Windows, double-click `run.bat` (needs Python 3.12+ from python.org with "Add python.exe to PATH" ticked).
 
 `run.sh` creates a virtual environment, installs what the app needs (again whenever
 `requirements.txt` changes) and starts it. By hand:

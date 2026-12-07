@@ -1,4 +1,4 @@
-{% if screens %}
+{% if screens or configs %}
 package {{ package }}.client;
 
 import net.minecraft.client.Minecraft;
@@ -7,7 +7,7 @@ import net.minecraft.client.Minecraft;
 public final class ModScreens {
     private ModScreens() {
     }
-{% for s in screens %}
+{% for s in screens + configs %}
 
     public static void open{{ s.class_name }}() {
         Minecraft.getInstance().setScreen(new {{ s.class_name }}());

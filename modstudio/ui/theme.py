@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from modstudio.core.paths import DATA_DIR
 
 # ----------------------------------------------------------------- colours
+# Values below are the dark theme with the "mint" accent; configure() switches them.
 BG = "#11121b"          # window
 RAIL = "#0b0c13"        # navigation rail
 SURFACE = "#1a1c2b"     # cards
@@ -42,7 +43,35 @@ KIND_COLORS = {
     "screen": "#8b7bff",
     "packet": "#22c3ee",
     "mixin": "#ff5c7a",
+    "loot": "#c98a4b",
+    "advancement": "#7be0c3",
+    "config": "#b0c4de",
+    "mob": "#7fd36b",
+    "biome": "#8fd14f",
+    "dimension": "#a66bff",
+    "structure": "#d9a066",
 }
+
+PALETTES = {
+    "dark": dict(BG="#11121b", RAIL="#0b0c13", SURFACE="#1a1c2b", SURFACE_2="#22253a", SURFACE_3="#2b2f49",
+                 BORDER="#2e3250", TEXT="#eef0fa", MUTED="#9da3c4", FAINT="#6b7194"),
+    "light": dict(BG="#f3f4fa", RAIL="#e7e9f4", SURFACE="#ffffff", SURFACE_2="#eceef7", SURFACE_3="#dde1f0",
+                  BORDER="#d3d7e8", TEXT="#1b1d2e", MUTED="#545a7d", FAINT="#878da9"),
+}
+# Accent pairs (gradient start, end) with a friendly name.
+ACCENTS = {
+    "mint": ("Mint", "#2ee59d", "#22c3ee"),
+    "ocean": ("Ocean", "#4f9dff", "#22c3ee"),
+    "grape": ("Grape", "#8b7bff", "#ff6fb1"),
+    "sunset": ("Sunset", "#ff9a5c", "#ff5c7a"),
+    "gold": ("Gold", "#ffbf47", "#ff9a5c"),
+}
+MODE = "dark"
+ACCENT_INK = ACCENT        # accent used as text (darker in the light theme)
+PRIMARY_TEXT = "#062016"   # text and icons on accent-coloured buttons
+HERO_TEXT = "#ffffff"
+SYNTAX = {"string": "#9ee6a8", "number": "#f7b267", "keyword": "#c39bff", "type": "#7cc8ff",
+          "annotation": "#f48ab4", "code_text": "#dfe3f5"}
 
 FONT_FAMILY = "Inter"
 MONO_FAMILY = "JetBrains Mono"
@@ -57,9 +86,35 @@ def mix(a: str, b: str, t: float) -> str:
     return f"#{r:02x}{g:02x}{bl:02x}"
 
 
+def ink(color: str) -> str:
+    """A colour made readable as text on the current background."""
+    return mix(color, "#000000", 0.42) if MODE == "light" else mix(color, "#ffffff", 0.15)
+
+
 def alpha(color: str, a: float) -> str:
     c = QColor(color)
     return f"rgba({c.red()}, {c.green()}, {c.blue()}, {a:.2f})"
+
+
+def configure(mode: str = "dark", accent: str = "mint") -> None:
+    """Switch every colour of the app. Call before widgets are made (and then re-apply())."""
+    global MODE, ACCENT, ACCENT_2, ACCENT_DARK, ACCENT_INK, PRIMARY_TEXT, HERO_TEXT
+    mode = mode if mode in PALETTES else "dark"
+    accent = accent if accent in ACCENTS else "mint"
+    MODE = mode
+    globals().update(PALETTES[mode])
+    _name, ACCENT, ACCENT_2 = ACCENTS[accent]
+    ACCENT_DARK = mix(ACCENT, "#000000", 0.6)
+    PRIMARY_TEXT = mix(ACCENT, "#000000", 0.86)
+    HERO_TEXT = "#ffffff"
+    if mode == "light":
+        ACCENT_INK = mix(ACCENT, "#000000", 0.38)
+        SYNTAX.update(string="#1c7a3a", number="#b35c00", keyword="#7a3dd1", type="#1a63b8",
+                      annotation="#b8306f", code_text="#1b1d2e")
+    else:
+        ACCENT_INK = ACCENT
+        SYNTAX.update(string="#9ee6a8", number="#f7b267", keyword="#c39bff", type="#7cc8ff",
+                      annotation="#f48ab4", code_text="#dfe3f5")
 
 
 def load_fonts() -> None:
@@ -69,7 +124,8 @@ def load_fonts() -> None:
             QFontDatabase.addApplicationFont(str(path))
 
 
-STYLE_SHEET = f"""
+def style_sheet() -> str:
+    return f"""
 * {{
     font-family: "{FONT_FAMILY}", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
     font-size: 10pt;
@@ -104,7 +160,7 @@ QPushButton:hover, QToolButton:hover {{ background: {SURFACE_3}; border-color: {
 QPushButton:pressed, QToolButton:pressed {{ background: {mix(SURFACE_3, BG, 0.4)}; }}
 QPushButton:disabled, QToolButton:disabled {{ color: {FAINT}; background: {mix(SURFACE, BG, 0.5)}; border-color: {SURFACE_2}; }}
 QPushButton#primary {{
-    color: #062016;
+    color: {PRIMARY_TEXT};
     border: none;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT}, stop:1 {ACCENT_2});
 }}
@@ -118,14 +174,14 @@ QPushButton#danger {{ background: {alpha(RED, 0.14)}; border-color: {alpha(RED, 
 QPushButton#danger:hover {{ background: {alpha(RED, 0.25)}; }}
 QPushButton#ghost {{ background: transparent; border-color: transparent; color: {MUTED}; }}
 QPushButton#ghost:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
-QPushButton#link {{ background: transparent; border: none; color: {ACCENT_2}; padding: 2px 4px; }}
+QPushButton#link {{ background: transparent; border: none; color: {ACCENT_INK}; padding: 2px 4px; }}
 QPushButton#link:hover {{ color: {mix(ACCENT_2, '#ffffff', 0.3)}; }}
 QPushButton#chip {{
     background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px;
     padding: 4px 14px; font-weight: 600; color: {MUTED}; min-height: 18px;
 }}
 QPushButton#chip:hover {{ color: {TEXT}; border-color: {mix(BORDER, ACCENT, 0.5)}; }}
-QPushButton#chip:checked {{ background: {alpha(ACCENT, 0.16)}; border-color: {ACCENT}; color: {ACCENT}; }}
+QPushButton#chip:checked {{ background: {alpha(ACCENT, 0.16)}; border-color: {ACCENT}; color: {ACCENT_INK}; }}
 QPushButton::menu-indicator {{ width: 0px; image: none; }}
 
 /* ---------------------------------------------------------------- inputs */
@@ -169,8 +225,12 @@ QFrame#cardFlat {{ background: {SURFACE}; border: 1px solid {BORDER}; border-rad
 QFrame#hero {{
     border: none; border-radius: 20px;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 {mix(PURPLE, BG, 0.35)}, stop:0.55 {mix(ACCENT_2, BG, 0.55)}, stop:1 {mix(ACCENT, BG, 0.45)});
+        stop:0 {mix(PURPLE, RAIL if MODE == "dark" else "#3a2f7a", 0.35)},
+        stop:0.55 {mix(ACCENT_2, RAIL if MODE == "dark" else "#123a55", 0.55)},
+        stop:1 {mix(ACCENT, RAIL if MODE == "dark" else "#0d4a3a", 0.45)});
 }}
+QFrame#hero QLabel {{ color: {HERO_TEXT}; }}
+QLabel#heroSub {{ color: {mix(HERO_TEXT, ACCENT_2, 0.12)}; font-size: 11pt; }}
 QFrame#banner {{
     border-radius: 14px; border: 1px solid {alpha(ACCENT, 0.35)};
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {alpha(ACCENT, 0.14)}, stop:1 {alpha(ACCENT_2, 0.06)});
@@ -203,12 +263,13 @@ QHeaderView::section {{ background: {SURFACE_2}; border: none; padding: 6px; col
 
 QPlainTextEdit#console {{
     font-family: "{MONO_FAMILY}", "DejaVu Sans Mono", Consolas, Menlo, monospace; font-size: 9pt;
-    background: #0a0b12; border: 1px solid {BORDER}; border-radius: 12px; padding: 8px; color: #c9cee6;
+    background: {"#0a0b12" if MODE == "dark" else "#1b1d2e"}; border: 1px solid {BORDER}; border-radius: 12px;
+    padding: 8px; color: #c9cee6;
 }}
 
 QPlainTextEdit#code {{
     font-family: "{MONO_FAMILY}", "DejaVu Sans Mono", Consolas, Menlo, monospace;
-    background: {BG}; border: 1px solid {BORDER}; border-radius: 0px; padding: 0px; color: #dfe3f5;
+    background: {BG}; border: 1px solid {BORDER}; border-radius: 0px; padding: 0px; color: {SYNTAX["code_text"]};
     selection-background-color: {alpha(ACCENT_2, 0.30)};
 }}
 QTreeView#fileTree {{
@@ -263,7 +324,7 @@ def apply(app: QApplication) -> None:
     palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(FAINT))
     palette.setColor(QPalette.Disabled, QPalette.WindowText, QColor(FAINT))
     app.setPalette(palette)
-    app.setStyleSheet(_with_arrows(STYLE_SHEET))
+    app.setStyleSheet(_with_arrows(style_sheet()))
 
 
 def _with_arrows(sheet: str) -> str:
@@ -278,7 +339,7 @@ def _with_arrows(sheet: str) -> str:
                                            ("arrow_up", "next", -90, MUTED, 2.4),
                                            ("check_mark", "check", 0, "#0b0d17", 3.0),
                                            ("close_x", "close", 0, MUTED, 2.2)):
-        path = folder / f"{key}.png"
+        path = folder / f"{key}-{color.lstrip('#')}.png"
         if not path.exists():
             from PySide6.QtGui import QTransform
 

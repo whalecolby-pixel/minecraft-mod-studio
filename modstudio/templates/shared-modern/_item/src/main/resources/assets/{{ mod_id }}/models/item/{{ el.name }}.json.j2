@@ -2,7 +2,7 @@
 {{ custom_models[el.name] }}
 {% else %}
 {
-  "parent": "minecraft:item/generated",
+  "parent": "{{ item_model_parent(el) }}",
   "textures": {
     "layer0": "{{ mod_id }}:item/{{ el.name }}"
   }

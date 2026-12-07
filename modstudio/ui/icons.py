@@ -94,6 +94,25 @@ def _draw(p: QPainter, name: str) -> None:  # noqa: C901 - one branch per icon
         p.drawRoundedRect(QRectF(3, 4.5, 18, 13), 2.5, 2.5)
         p.drawLine(QPointF(9, 20.5), QPointF(15, 20.5))
         p.drawLine(QPointF(12, 17.5), QPointF(12, 20.5))
+    elif name == "mob":  # a creeper-ish face
+        p.drawRoundedRect(QRectF(4, 3.5, 16, 17), 2.5, 2.5)
+        p.drawRect(QRectF(7.5, 7.5, 3, 3))
+        p.drawRect(QRectF(13.5, 7.5, 3, 3))
+        p.drawPath(_path([(10.5, 12.5), (13.5, 12.5), (13.5, 17), (12, 15.5), (10.5, 17)], True))
+    elif name == "leaf":
+        p.drawPath(_path([(5, 19), (5.5, 11), (11, 5), (19.5, 4.5), (19, 13), (13, 18.5), (5, 19)], True))
+        p.drawLine(QPointF(5, 19), QPointF(14, 10))
+    elif name == "portal":
+        p.drawRoundedRect(QRectF(6, 2.5, 12, 19), 2, 2)
+        p.drawEllipse(QPointF(12, 12), 3, 5)
+    elif name == "house":
+        p.drawPath(_path([(3.5, 11), (12, 3.5), (20.5, 11)]))
+        p.drawPath(_path([(6, 9.5), (6, 20.5), (18, 20.5), (18, 9.5)]))
+        p.drawRect(QRectF(10, 14, 4, 6.5))
+    elif name == "sliders":
+        for y, knob in ((6, 15), (12, 8), (18, 13)):
+            p.drawLine(QPointF(3.5, y), QPointF(20.5, y))
+            p.drawEllipse(QPointF(knob, y), 2.3, 2.3)
     elif name == "packet":
         p.drawPath(_path([(4, 8.5), (19, 8.5)]))
         p.drawPath(_path([(15, 4.5), (19, 8.5), (15, 12.5)]))
@@ -153,6 +172,22 @@ def _draw(p: QPainter, name: str) -> None:  # noqa: C901 - one branch per icon
         p.drawRoundedRect(QRectF(3, 4.5, 18, 15), 2.5, 2.5)
         p.drawPath(_path([(7, 9.5), (10, 12), (7, 14.5)]))
         p.drawLine(QPointF(12, 15), QPointF(16.5, 15))
+    elif name == "chest":
+        p.drawRoundedRect(QRectF(3.5, 6, 17, 13.5), 2, 2)
+        p.drawLine(QPointF(3.5, 11), QPointF(20.5, 11))
+        p.drawRoundedRect(QRectF(10.5, 9.5, 3, 4), 0.8, 0.8)
+    elif name == "trophy":
+        path = QPainterPath(QPointF(7, 4))
+        path.lineTo(17, 4)
+        path.lineTo(17, 9)
+        path.quadTo(QPointF(17, 14.5), QPointF(12, 14.5))
+        path.quadTo(QPointF(7, 14.5), QPointF(7, 9))
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawPath(_path([(7, 6), (4, 6), (4, 8), (7, 10.5)]))
+        p.drawPath(_path([(17, 6), (20, 6), (20, 8), (17, 10.5)]))
+        p.drawLine(QPointF(12, 14.5), QPointF(12, 18))
+        p.drawLine(QPointF(8, 20), QPointF(16, 20))
     elif name == "close":
         p.drawLine(QPointF(7, 7), QPointF(17, 17))
         p.drawLine(QPointF(17, 7), QPointF(7, 17))
@@ -224,4 +259,4 @@ def icon(name: str, color: str = "#eef0fa", size: int = 20) -> QIcon:
 ICON_NAMES = ("home", "cube", "play", "rocket", "puzzle", "sparkle", "gear", "plus", "folder", "import", "item",
               "block", "recipe", "sound", "event", "screen", "packet", "mixin", "ore", "stop", "refresh", "bolt",
               "save", "help", "java", "users", "terminal", "trash", "edit", "check", "warning", "search", "back",
-              "next", "external", "hammer", "flame", "code", "close")
+              "next", "external", "hammer", "flame", "code", "close", "chest", "trophy")

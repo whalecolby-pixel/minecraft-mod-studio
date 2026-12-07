@@ -37,7 +37,7 @@ def button(text: str, slot: Callable | None = None, kind: str = "", icon_name: s
     if kind:
         widget.setObjectName(kind)
     if icon_name:
-        color = icon_color or ("#062016" if kind == "primary" else theme.TEXT)
+        color = icon_color or (theme.PRIMARY_TEXT if kind == "primary" else theme.TEXT)
         widget.setIcon(icons.icon(icon_name, color, 18))
         widget.setIconSize(QSize(18, 18))
     if slot:
@@ -63,7 +63,7 @@ class Chip(QLabel):
 
     def set_color(self, color: str) -> None:
         self.setStyleSheet(
-            f"QLabel {{ color: {theme.mix(color, '#ffffff', 0.15)}; background: {theme.alpha(color, 0.15)};"
+            f"QLabel {{ color: {theme.ink(color)}; background: {theme.alpha(color, 0.15)};"
             f" border: 1px solid {theme.alpha(color, 0.40)}; border-radius: 10px; padding: 2px 9px;"
             f" font-size: 8.5pt; font-weight: 600; }}")
 
@@ -162,7 +162,14 @@ class ActionCard(Card):
         layout.addWidget(IconBadge(icon_name, color, 40 if compact else 46))
         words = QVBoxLayout()
         words.setSpacing(3)
-        words.addWidget(label(title, "h3"))
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
+        title_row.addWidget(label(title, "h3"))
+        title_row.addStretch(1)
+        self.note = label("", "faint")
+        self.note.hide()
+        title_row.addWidget(self.note)
+        words.addLayout(title_row)
         body = label(text, "muted", wrap=True)
         words.addWidget(body)
         if not compact:
@@ -172,6 +179,11 @@ class ActionCard(Card):
         if compact:
             self.setMinimumHeight(88)
         self.body = body
+
+    def set_note(self, text: str) -> None:
+        """A small word in the top corner, e.g. "Done ✓" or "3 steps"."""
+        self.note.setText(text)
+        self.note.setVisible(bool(text))
 
     def set_unavailable(self, reason: str) -> None:
         """Greyed out, with the reason as its sentence."""
@@ -497,7 +509,8 @@ class Toast(QFrame):
 
     _active: list["Toast"] = []
 
-    def __init__(self, parent: QWidget, text: str, kind: str = "info", ms: int = 3200):
+    def __init__(self, parent: QWidget, text: str, kind: str = "info", ms: int = 3200,
+                 action: tuple[str, Callable] | None = None):
         super().__init__(parent)
         color = {"info": theme.ACCENT_2, "success": theme.ACCENT, "warning": theme.AMBER, "error": theme.RED}[kind]
         icon_name = {"info": "sparkle", "success": "check", "warning": "warning", "error": "warning"}[kind]
@@ -512,6 +525,16 @@ class Toast(QFrame):
         text_label.setWordWrap(True)
         text_label.setMaximumWidth(360)
         layout.addWidget(text_label)
+        if action:
+            act = QPushButton(action[0])
+            act.setObjectName("primary")
+            act.setCursor(Qt.PointingHandCursor)
+
+            def clicked() -> None:
+                self._leave()
+                action[1]()
+            act.clicked.connect(clicked)
+            layout.addWidget(act)
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setColor(QColor(0, 0, 0, 160))
         shadow.setBlurRadius(28)
@@ -521,8 +544,9 @@ class Toast(QFrame):
         self.ms = ms
 
     @classmethod
-    def show_message(cls, parent: QWidget, text: str, kind: str = "info", ms: int = 3200) -> "Toast":
-        toast = cls(parent, text, kind, ms)
+    def show_message(cls, parent: QWidget, text: str, kind: str = "info", ms: int = 3200,
+                     action: tuple[str, Callable] | None = None) -> "Toast":
+        toast = cls(parent, text, kind, ms, action)
         cls._active = [t for t in cls._active if t.isVisible()]
         offset = sum(t.height() + 10 for t in cls._active)
         cls._active.append(toast)

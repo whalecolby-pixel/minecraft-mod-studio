@@ -26,8 +26,15 @@ KINDS = {
     "ore": ("ore", "Ore in the world", "Makes one of your blocks appear underground, like iron ore."),
     "event": ("event", "Event", "When something happens (a block is broken, an item used), do something."),
     "screen": ("screen", "Screen", "A window with text and buttons, like a guide book page."),
+    "config": ("sliders", "Settings page", "Options players can switch in the game, saved to a config file."),
     "packet": ("packet", "Packet", "Advanced: send your own data between the game and the server."),
     "mixin": ("mixin", "Mixin", "Advanced: run your code inside Minecraft's own code."),
+    "mob": ("mob", "Mob", "Your own mob, built on a Minecraft one: name, strength, gear and drops."),
+    "biome": ("leaf", "Biome", "A place with its own colours, weather and mobs, built on a Minecraft biome."),
+    "dimension": ("portal", "Dimension", "A whole new world to travel to: floating islands, one huge cave..."),
+    "structure": ("house", "Structure", "A build you made in the game, placed by events or found in the world."),
+    "loot": ("chest", "Loot table", "Random rewards: what's in a chest, a gift, or what a mob drops."),
+    "advancement": ("trophy", "Advancement", "A goal players unlock, like 'Find a ruby', with a toast."),
 }
 FILTERS = [
     ("all", "All", None),
@@ -35,8 +42,9 @@ FILTERS = [
     ("blocks", "Blocks", {"block"}),
     ("crafting", "Recipes", {"recipe"}),
     ("sounds", "Sounds", {"sound"}),
-    ("world", "World", {"ore"}),
-    ("logic", "Behaviour", {"event", "screen", "packet", "mixin"}),
+    ("world", "World & mobs", {"ore", "mob", "biome", "dimension", "structure"}),
+    ("goals", "Loot & goals", {"loot", "advancement"}),
+    ("logic", "Behaviour", {"event", "screen", "config", "packet", "mixin"}),
 ]
 LOADER_COLORS = {"fabric": "#dbb582", "neoforge": "#f48a3c", "forge": "#7c8ff5", "quilt": "#b57cf5"}
 
@@ -65,7 +73,9 @@ class HomePage(QWidget):
     new_project = Signal()
     open_project = Signal()
     import_project = Signal()
+    restore_project = Signal()
     open_recent = Signal(str)
+    start_tutorial = Signal(str)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -84,7 +94,7 @@ class HomePage(QWidget):
         words.addWidget(title)
         sub = label("Add new items, blocks, recipes and more, then try them in the real game with one click. "
                     "No coding needed to start.", wrap=True)
-        sub.setStyleSheet("color: #e6e9ff; font-size: 11pt;")
+        sub.setObjectName("heroSub")
         words.addWidget(sub)
         words.addSpacing(10)
         row = QHBoxLayout()
@@ -98,7 +108,10 @@ class HomePage(QWidget):
         self.btn_import.setMinimumHeight(44)
         self.btn_open = button("Open", self.open_project.emit, "", "folder", tip="Open a Mod Studio project folder")
         self.btn_open.setMinimumHeight(44)
-        for b in (self.btn_new, self.btn_import, self.btn_open):
+        self.btn_restore = button("From GitHub", self.restore_project.emit, "ghost", "",
+                                  tip="Get a mod back from a GitHub backup")
+        self.btn_restore.setMinimumHeight(44)
+        for b in (self.btn_new, self.btn_import, self.btn_open, self.btn_restore):
             row.addWidget(b)
         row.addStretch(1)
         words.addLayout(row)
@@ -124,6 +137,26 @@ class HomePage(QWidget):
             widgets.fade_in(card, delay=60 * i)
         layout.addLayout(steps)
 
+        layout.addWidget(label("Learn step by step", "h2"))
+        layout.addWidget(label("Short tutorials that tick themselves off as you go. A glowing ring shows "
+                               "you where to click.", "muted"))
+        self.tutorial_grid = QGridLayout()
+        self.tutorial_grid.setSpacing(14)
+        self.tutorial_cards: dict[str, ActionCard] = {}
+        from modstudio.ui.tutorials import QUESTS
+
+        quest_colors = [theme.BLUE, theme.KIND_COLORS["recipe"], theme.KIND_COLORS["event"], theme.ACCENT,
+                        theme.PURPLE]
+        for i, quest in enumerate(QUESTS):
+            card = ActionCard(quest.icon, quest.title, quest.blurb, quest_colors[i % len(quest_colors)],
+                              compact=True)
+            card.clicked.connect(lambda k=quest.key: self.start_tutorial.emit(k))
+            self.tutorial_grid.addWidget(card, i // 3, i % 3)
+            self.tutorial_cards[quest.key] = card
+        for column in range(3):
+            self.tutorial_grid.setColumnStretch(column, 1)
+        layout.addLayout(self.tutorial_grid)
+
         recent_head = QHBoxLayout()
         recent_head.addWidget(label("Your mods", "h2"))
         recent_head.addStretch(1)
@@ -142,6 +175,18 @@ class HomePage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(page_scroll(body))
+
+    def set_tutorials(self, done: list[str], progress: dict[str, int]) -> None:
+        from modstudio.ui.tutorials import QUEST_BY_KEY
+
+        for key, card in self.tutorial_cards.items():
+            quest = QUEST_BY_KEY[key]
+            if key in done:
+                card.set_note("Done ✓")
+            elif progress.get(key):
+                card.set_note(f"Step {progress[key] + 1} of {len(quest.steps)}")
+            else:
+                card.set_note(f"{len(quest.steps)} steps")
 
     def set_recent(self, entries: list[tuple[str, dict | None]]) -> None:
         """entries: (folder, modstudio.json contents or None when it is gone)."""
@@ -354,9 +399,10 @@ class ContentPage(QWidget):
         actions.addWidget(self.selection_label, 1)
         self.btn_give = button("Try in game", None, "", "play", tip="Gives it to every player on the running "
                                "test server (recipes are unlocked, sounds played, ores placed near you).")
+        self.btn_view_3d = button("3D view", None, "", "cube", tip="Spin it around in 3D before you play")
         self.btn_edit_element = button("Edit", None, "", "edit")
         self.btn_delete_element = button("Delete", None, "danger", "trash", icon_color=theme.RED)
-        for b in (self.btn_give, self.btn_edit_element, self.btn_delete_element):
+        for b in (self.btn_view_3d, self.btn_give, self.btn_edit_element, self.btn_delete_element):
             actions.addWidget(b)
         layout.addLayout(actions)
 
@@ -409,12 +455,12 @@ class ContentPage(QWidget):
             self.empty_text.setText("The studio looks for them in your mod's language, model and recipe files. "
                                     "Your code is on the Code page, where you can open and edit every file.")
             self.empty_button.setText("Open code")
-            self.empty_button.setIcon(icons.icon("code", "#062016", 18))
+            self.empty_button.setIcon(icons.icon("code", theme.PRIMARY_TEXT, 18))
         else:
             self.empty_title.setText("Your mod is empty")
             self.empty_text.setText("Click Add to make your first item. A ruby is a good start!")
             self.empty_button.setText("Add your first item")
-            self.empty_button.setIcon(icons.icon("plus", "#062016", 18))
+            self.empty_button.setIcon(icons.icon("plus", theme.PRIMARY_TEXT, 18))
         present = {e.type for e in elements}
         for chip in self.filters.buttons():
             kinds = FILTERS[self.filters.id(chip)][2]
@@ -614,10 +660,22 @@ class SharePage(QWidget):
         self.card_folder.clicked.connect(self.open_releases.emit)
         self.card_mods.clicked.connect(self.mods.emit)
         self.card_ai.clicked.connect(self.ai.emit)
-        for i, card in enumerate((self.card_release, self.card_folder, self.card_mods, self.card_ai)):
-            grid.addWidget(card, i // 2, i % 2)
+        self.grid = grid
+        self._cards = 0
+        for card in (self.card_release, self.card_folder, self.card_mods, self.card_ai):
+            self._place(card)
         layout.addLayout(grid)
         layout.addStretch(1)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(page_scroll(body))
+
+    def _place(self, card: ActionCard) -> None:
+        self.grid.addWidget(card, self._cards // 2, self._cards % 2)
+        self._cards += 1
+
+    def add_card(self, icon_name: str, title: str, text: str, color: str, slot) -> ActionCard:
+        card = ActionCard(icon_name, title, text, color)
+        card.clicked.connect(slot)
+        self._place(card)
+        return card

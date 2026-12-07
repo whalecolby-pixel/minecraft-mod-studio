@@ -30,10 +30,12 @@ from modstudio.core.workspace import PROJECT_FILE, Workspace, unsupported_kinds
 from modstudio.ui import theme, widgets
 from modstudio.ui.add_dialog import AddDialog
 from modstudio.ui.ai_dialogs import ConnectAiDialog, CrashDialog
+from modstudio.ui.background import run_in_background
 from modstudio.ui.data_dialogs import RecipeDialog, SoundDialog
 from modstudio.ui.code_editor import CodePage
 from modstudio.ui.designer_dialogs import MixinDialog, OreDialog, PacketDialog
 from modstudio.ui.element_dialog import ElementDialog
+from modstudio.ui.config_dialog import ConfigDialog
 from modstudio.ui.event_editor import EventEditor
 from modstudio.ui.import_dialog import ImportDialog
 from modstudio.ui.imported_dialog import ImportedThingDialog
@@ -72,6 +74,7 @@ class MainWindow(QMainWindow):
         self._last_swap = 0.0
         self._jbr_cache: dict[str, bool] = {}
         self._built_once = False
+        self.tutorial_flags: set[str] = set()  # things done, for tutorial steps ("gave", "released")
 
         self._build_ui()
         self.processes.output.connect(self._on_output)
@@ -110,6 +113,7 @@ class MainWindow(QMainWindow):
         self.home.new_project.connect(self.new_project)
         self.home.open_project.connect(self.open_project_dialog)
         self.home.import_project.connect(self.import_project)
+        self.home.restore_project.connect(self.restore_project)
         self.home.open_recent.connect(lambda path: self.open_workspace(Path(path)))
 
         self.content = ContentPage()
@@ -124,12 +128,18 @@ class MainWindow(QMainWindow):
         self.btn_delete_element = self.content.btn_delete_element
         self.btn_add = self.content.btn_add
         self.btn_give.clicked.connect(self.give_element)
+        self.btn_view_3d = self.content.btn_view_3d
+        self.btn_view_3d.clicked.connect(self.view_3d)
         self.btn_edit_element.clicked.connect(self.edit_element)
         self.btn_delete_element.clicked.connect(self.delete_element)
         self.project_label = self.content.title
         more = QMenu(self)
         more.addAction("Open the mod's folder", self.open_folder)
         more.addAction("Rebuild project files", lambda: self.regenerate(quiet=False))
+        more.addAction("Translations…", self.open_translations)
+        more.addAction("Health check…", self.open_health_check)
+        more.addAction("Back up to GitHub…", self.open_backup)
+        more.addAction("Port to another version…", self.open_port)
         more.addSeparator()
         more.addAction("Connect an AI helper…", self.open_connect_ai)
         self.content.btn_more.setMenu(more)
@@ -179,6 +189,14 @@ class MainWindow(QMainWindow):
         self.share.open_releases.connect(self.open_releases_folder)
         self.share.mods.connect(self.open_mods)
         self.share.ai.connect(self.open_connect_ai)
+        self.share.add_card("recipe", "Translations", "Give your items and blocks names in other languages, all "
+                            "in one table.", theme.PINK, self.open_translations)
+        self.share.add_card("rocket", "Publish", "Upload your finished jars to Modrinth and CurseForge as a new "
+                            "version.", theme.ACCENT, self.open_publish)
+        self.share.add_card("save", "Back up to GitHub", "Keep every save point in a private GitHub repository, "
+                            "safe even if this computer is not.", theme.ACCENT_2, self.open_backup)
+        self.share.add_card("check", "Health check", "Is your mod fast, and does it work with JEI, Sodium and "
+                            "other popular mods?", theme.ACCENT, self.open_health_check)
 
         self.pages = AnimatedStack()
         for page in (self.home, self.content, self.code, self.play, self.share):
@@ -192,6 +210,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(central)
         self.rail.select(HOME, animate=False)
+        from modstudio.ui.tutorials import QuestPanel
+
+        self.quests = QuestPanel(self)
+        self.home.start_tutorial.connect(self.start_tutorial)
 
         for keys, slot in (("Ctrl+N", self.new_project), ("Ctrl+O", self.open_project_dialog),
                            ("Ctrl+,", self.open_settings), ("F5", self.play_now),
@@ -217,9 +239,9 @@ class MainWindow(QMainWindow):
         else:
             self.show_help()
 
-    def toast(self, text: str, kind: str = "info", ms: int = 3200) -> None:
+    def toast(self, text: str, kind: str = "info", ms: int = 3200, action=None) -> None:
         if self.isVisible():
-            Toast.show_message(self.centralWidget(), text, kind, ms)
+            Toast.show_message(self.centralWidget(), text, kind, ms, action)
 
     def _update_enabled(self) -> None:
         has = self.workspace is not None
@@ -242,7 +264,10 @@ class MainWindow(QMainWindow):
         self.btn_delete_element.setEnabled(selected and (not imported or element.type == "recipe"))
         self.btn_delete_element.setToolTip("Items and blocks of an imported mod are removed in its code."
                                            if imported and element and element.type != "recipe" else "")
-        self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore"))
+        self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore", "loot",
+                                                                    "advancement", "mob", "dimension",
+                                                                    "structure"))
+        self.btn_view_3d.setVisible(bool(element) and element.type in ("item", "block"))
         if element:
             name = element.display_name or element.name
             self.content.selection_label.setText(f"{name}  ·  {KINDS.get(element.type, ('', element.type))[1]}")
@@ -260,6 +285,7 @@ class MainWindow(QMainWindow):
                 data = None
             entries.append((path, data))
         self.home.set_recent(entries)
+        self.refresh_tutorials()
 
     def new_project(self) -> None:
         dialog = NewProjectDialog(self.settings, self)
@@ -356,13 +382,113 @@ class MainWindow(QMainWindow):
         finally:
             self.unsetCursor()
 
+    def open_publish(self) -> None:
+        if not self.workspace:
+            return
+        from modstudio.ui.publish_dialog import PublishDialog
+
+        PublishDialog(self.workspace, self.settings, self).exec()
+
+    def open_backup(self) -> None:
+        if self.workspace and self.snapshots:
+            from modstudio.ui.backup_dialog import BackupDialog
+
+            BackupDialog(self).exec()
+
+    def restore_project(self) -> None:
+        from modstudio.ui.backup_dialog import RestoreDialog
+
+        dialog = RestoreDialog(self.settings, self)
+        if dialog.exec() and dialog.restored:
+            self.open_workspace(dialog.restored)
+
+    def _auto_backup(self) -> None:
+        """Push save points to GitHub in the background when the mod has auto backup on."""
+        p = self.workspace.project if self.workspace else None
+        if not (p and p.auto_backup and p.backup_repo and self.settings.github_token and self.snapshots):
+            return
+        from modstudio.core import backup
+
+        snapshots, token, repo = self.snapshots, self.settings.github_token, p.backup_repo
+        run_in_background(lambda: backup.push(snapshots, token, repo),
+                          lambda _r: self.toast("Backed up to GitHub.", "success", 2200),
+                          lambda exc: self.toast(f"GitHub backup failed: {exc}", "warning", 6000))
+
+    def open_port(self) -> None:
+        if not self.workspace:
+            return
+        if self.workspace.project.imported:
+            self.toast("Imported mods keep their own build files, so the studio cannot port them yet.", "info", 4500)
+            return
+        from modstudio.ui.port_dialog import PortDialog
+
+        dialog = PortDialog(self.workspace, self.settings, self)
+        if dialog.exec() and dialog.ported_root:
+            if self._confirm("Ported", f"The copy is ready in {dialog.ported_root}. Open it now?"):
+                self.open_workspace(dialog.ported_root)
+
+    def open_health_check(self) -> None:
+        if self.workspace and not self.workspace.project.imported:
+            from modstudio.ui.health_dialog import HealthDialog
+
+            HealthDialog(self).exec()
+        elif self.workspace:
+            self.toast("The health check looks at things made in the studio, so it is not available for "
+                       "imported mods yet.", "info", 4500)
+
     def open_mods(self) -> None:
         if self.workspace:
             ModsDialog(self.workspace, self.settings, self).exec()
 
     def open_release(self) -> None:
         if self.workspace and self.regenerate(quiet=True):
-            ReleaseDialog(self.workspace, self.settings, self).exec()
+            if ReleaseDialog(self.workspace, self.settings, self).exec():
+                self.tutorial_flags.add("released")
+
+    def open_translations(self) -> None:
+        from modstudio.core import translations
+        from modstudio.ui.translations_dialog import TranslationsDialog
+
+        if not self.workspace:
+            return
+        p = self.workspace.project
+        try:
+            if p.imported:
+                table = translations.load_imported(self.workspace.root, p.mod_id)
+
+                def save(t) -> None:
+                    translations.save_imported(t, self.workspace.root, p.mod_id)
+            else:
+                table = translations.load_studio(p, self.workspace.element_store)
+
+                def save(t) -> None:
+                    translations.save_studio(t, self.workspace.element_store)
+        except ElementError as exc:
+            QMessageBox.warning(self, "Translations", str(exc))
+            return
+        if TranslationsDialog(table, save, self).exec() and (p.imported or self.regenerate(quiet=True)):
+            self.toast("Translations saved. Press Reload textures & recipes to see them in a running game.",
+                       "success", 4200)
+
+    # ------------------------------------------------------------ tutorials
+    def start_tutorial(self, key: str) -> None:
+        self.quests.start(key)
+
+    def refresh_tutorials(self) -> None:
+        self.home.set_tutorials(self.settings.tutorials_done, self.settings.tutorial_progress)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if hasattr(self, "quests") and self.quests.isVisible():
+            self.quests.place()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not self.settings.tutorials_offered:
+            self.settings.tutorials_offered = True
+            self.settings.save()
+            QTimer.singleShot(900, lambda: self.toast("New here? The tutorials on the Home page walk you through "
+                                                      "your first mod, step by step.", "info", 7000))
 
     def open_releases_folder(self) -> None:
         if self.workspace:
@@ -381,15 +507,73 @@ class MainWindow(QMainWindow):
         current = self.consoles.currentIndex()
         keys = list(INSTANCES)
         instance = keys[current] if 0 <= current < len(keys) else "client1"
-        CrashDialog(self.workspace, self.settings, texts, instance, self).exec()
+        CrashDialog(self.workspace, self.settings, texts, instance, self, on_action=self.crash_action).exec()
+
+    def _explain_instance(self, instance: str) -> None:
+        if self.workspace:
+            texts = {key: self.consoles.text(key) for key in INSTANCES}
+            CrashDialog(self.workspace, self.settings, texts, instance, self, on_action=self.crash_action).exec()
+
+    def _event_dialog(self, store, screens, content, element, settings, mobs, lists=None):
+        """Events open as Scratch-style blocks, unless they have steps the blocks cannot show."""
+        from modstudio.core.logic_blocks import unreachable
+        from modstudio.ui.blocks_editor import BlocksEditor
+
+        if element is not None and unreachable(element):
+            return EventEditor(store, screens, content, element, self, settings=settings, mobs=mobs, lists=lists)
+        return BlocksEditor(store, screens, content, element, self, settings=settings, mobs=mobs, lists=lists)
+
+    def crash_action(self, action: str) -> None:
+        """A fix button in the crash explainer."""
+        if not self.workspace:
+            return
+        kind, _, rest = action.partition(":")
+        if kind == "code":
+            path, _, line = rest.rpartition(":")
+            self.open_code(self.workspace.root / path, int(line) if line.isdigit() else None)
+        elif kind == "element":
+            try:
+                element = next(e for e in self.workspace.element_store.load_all() if e.name == rest)
+            except (StopIteration, ElementError):
+                self.toast(f"Could not find {rest} in this mod.", "warning")
+                return
+            self.go(CONTENT)
+            self._refresh_elements(select=element.name)
+            self._open_element_dialog(element.type, element)
+        elif kind in ("settings", "java"):
+            self.open_settings()
+        elif kind == "rebuild":
+            self.regenerate(quiet=False)
+        elif kind == "stop_all":
+            self.processes.stop_all()
+        elif kind == "mods":
+            self.open_mods()
 
     def open_folder(self) -> None:
         if self.workspace:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.workspace.root)))
 
     def open_settings(self) -> None:
-        SettingsDialog(self.settings, self).exec()
+        dialog = SettingsDialog(self.settings, self)
+        dialog.exec()
         self._jbr_cache.clear()
+        if dialog.look_changed:
+            from PySide6.QtWidgets import QApplication
+
+            theme.configure(self.settings.ui_theme, self.settings.ui_accent)
+            theme.apply(QApplication.instance())
+            if self._confirm("New colours", "Restart Mod Studio now so every part of it uses the new colours?"):
+                self.restart_app()
+
+    def restart_app(self) -> None:
+        """Start a fresh copy of the app, then close this one (asks about running games and unsaved files)."""
+        import sys
+
+        from PySide6.QtCore import QProcess
+
+        package_parent = str(Path(__file__).resolve().parents[2])
+        if self.close():
+            QProcess.startDetached(sys.executable, ["-m", "modstudio"], package_parent)
 
     def show_help(self) -> None:
         QMessageBox.information(
@@ -419,10 +603,10 @@ class MainWindow(QMainWindow):
                 if pm is None:  # no texture chosen yet: the same placeholder the game shows
                     from PySide6.QtGui import QPixmap
 
-                    from modstudio.core.elements import placeholder_png
+                    from modstudio.core.elements import default_texture
 
                     raw = QPixmap()
-                    raw.loadFromData(placeholder_png(element.name, element.type))
+                    raw.loadFromData(default_texture(element))
                     pm = raw.scaled(32, 32, Qt.KeepAspectRatio, Qt.FastTransformation)
                 thumbs[element.name] = pm
         return thumbs
@@ -544,9 +728,25 @@ class MainWindow(QMainWindow):
         if self.workspace.project.imported:
             reasons = {kind: "In an imported mod, add this in your code (Code page)." for kind in KINDS
                        if kind != "recipe"}
-        dialog = AddDialog(reasons, self)
+        dialog = AddDialog(reasons, self, show_starters=not self.workspace.project.imported)
         if dialog.exec() == QDialog.Accepted and dialog.choice:
-            self.add_element(dialog.choice)
+            if dialog.choice.startswith("starter:"):
+                self.add_starter(dialog.choice.split(":", 1)[1])
+            else:
+                self.add_element(dialog.choice)
+
+    def add_starter(self, key: str) -> None:
+        from modstudio.ui.starter_dialog import StarterDialog
+
+        if not self.workspace or self.workspace.project.imported:
+            return
+        p = self.workspace.project
+        dialog = StarterDialog(key, self.workspace.element_store, p.name, set(unsupported_kinds(p)), self)
+        if dialog.exec() != QDialog.Accepted or not dialog.saved:
+            return
+        if self.regenerate(quiet=True):
+            self.toast(f"Added {len(dialog.saved)} things to your mod. Press Play to try them!", "success", 4200)
+        self._refresh_elements(select=dialog.saved[0].name)
 
     def add_element(self, kind: str) -> None:
         if not self.workspace:
@@ -642,22 +842,87 @@ class MainWindow(QMainWindow):
                 return
             saved = dialog.sound()
             hint = "Press Reload textures & recipes, then F3+T in the game, to hear it."
-        elif kind in ("event", "screen", "packet", "mixin", "ore"):
+        elif kind in ("loot", "advancement", "mob"):
+            from modstudio.ui.data_designers import AdvancementDialog, LootDialog
+            from modstudio.ui.mob_dialog import MobDialog
+
             try:
                 existing = store.load_all()
             except ElementError:
                 existing = []
-            screens = [e.name for e in existing if e.type == "screen"]
+            content = [e.name for e in existing if e.type in ("item", "block")]
+            if kind == "loot":
+                dialog = LootDialog(store, content, element, self)
+            elif kind == "mob":
+                mob_loot = [e.name for e in existing if e.type == "loot" and e.kind == "mob"]
+                dialog = MobDialog(store, mob_loot, [f"{self.workspace.project.mod_id}:{n}" for n in content],
+                                   self.workspace.project.mc_version, element, self)
+            else:
+                dialog = AdvancementDialog(store, content, [e.name for e in existing if e.type == "advancement"],
+                                           element, self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            saved = dialog.element()
+            hint = ("Press Reload textures & recipes on the Test page, then Try in game."
+                    if kind in ("loot", "mob") else
+                    "Press Reload textures & recipes on the Test page; press L in the game.")
+        elif kind in ("biome", "dimension", "structure"):
+            from modstudio.ui.worldgen_dialogs import BiomeDialog, DimensionDialog, StructureDialog
+
+            try:
+                existing = store.load_all()
+            except ElementError:
+                existing = []
+            my_biomes = [e.name for e in existing if e.type == "biome"]
+            project = self.workspace.project
+            if kind == "biome":
+                dialog = BiomeDialog(store, project.mc_version, element, self)
+            elif kind == "dimension":
+                dialog = DimensionDialog(store, my_biomes, element, self,
+                                         biome_bases={e.name: e.base for e in existing if e.type == "biome"})
+            else:
+                dialog = StructureDialog(store, my_biomes, project.mod_id, project.mc_version, element, self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            saved = dialog.element()
+            hint = {"biome": "Put it in a dimension to visit it (Add > Dimension).",
+                    "dimension": "Restart the game, then press Try in game to go there.",
+                    "structure": "Press Reload textures & recipes, then Try in game to place one."}[kind]
+        elif kind in ("event", "screen", "packet", "mixin", "ore", "config"):
+            try:
+                existing = store.load_all()
+            except ElementError:
+                existing = []
+            screens = [e.name for e in existing if e.type in ("screen", "config")]
+            settings = [s for e in existing if e.type == "config" for s in e.setting_ids()]
             content = [e.name for e in existing if e.type in ("item", "block")]
             blocks = [e.name for e in existing if e.type == "block"]
+            mobs = [e.name for e in existing if e.type == "mob"]
+            from modstudio.core.worldgen import VANILLA_DIMENSIONS
+            lists = {"dimension": [e.name for e in existing if e.type == "dimension"] + list(VANILLA_DIMENSIONS),
+                     "structure": [e.name for e in existing if e.type == "structure"]}
             dialog = {
-                "event": lambda: EventEditor(store, screens, content, element, self),
+                "event": lambda: self._event_dialog(store, screens, content, element, settings, mobs, lists),
+                "config": lambda: ConfigDialog(store, element, self),
                 "screen": lambda: ScreenDesigner(store, screens, element, self),
                 "packet": lambda: PacketDialog(store, element, self),
                 "mixin": lambda: MixinDialog(store, element, self),
                 "ore": lambda: OreDialog(store, blocks, element, self),
             }[kind]()
-            if dialog.exec() != QDialog.Accepted:
+            result = dialog.exec()
+            # Switching between the blocks view and the node graph keeps the unsaved changes.
+            while kind == "event" and result != QDialog.Accepted and (
+                    getattr(dialog, "switch_to_graph", None) or getattr(dialog, "switch_to_blocks", None)):
+                draft = getattr(dialog, "switch_to_graph", None)
+                if draft is not None:
+                    dialog = EventEditor(store, screens, content, element, self, settings=settings, mobs=mobs,
+                                         draft=draft, lists=lists)
+                else:
+                    from modstudio.ui.blocks_editor import BlocksEditor
+                    dialog = BlocksEditor(store, screens, content, element, self, settings=settings, mobs=mobs,
+                                          draft=dialog.switch_to_blocks, lists=lists)
+                result = dialog.exec()
+            if result != QDialog.Accepted:
                 return
             saved = {"event": lambda: dialog.graph(), "screen": lambda: dialog.screen()}.get(kind, dialog.element)()
             hint = "Restart the game to see it (Apply code changes works for small changes inside methods)."
@@ -694,10 +959,27 @@ class MainWindow(QMainWindow):
             self.toast(f"Deleted {element.display_name or element.name}.", "info")
         self._refresh_elements()
 
+    def view_3d(self) -> None:
+        from PySide6.QtGui import QImage
+
+        from modstudio.ui.model_preview import ModelViewer, default_model, element_model
+
+        element = self._selected_element()
+        if not (self.workspace and element and element.type in ("item", "block")):
+            return
+        if isinstance(element, imported_content.FoundThing):
+            model = default_model(element.type, "tex")
+            image = QImage(str(element.texture)) if element.texture else QImage()
+            images = {"tex": image}
+        else:
+            model, images = element_model(self.workspace.element_store, element)
+        ModelViewer(element.display_name or element.name, model, images, self).exec()
+
     def give_element(self) -> None:
         element = self._selected_element()
         if not (self.workspace and element):
             return
+        self.tutorial_flags.add("gave")
         full = element.full_id if isinstance(element, imported_content.FoundThing) else (
             f"{self.workspace.project.mod_id}:{element.name}")
         if element.type == "sound":
@@ -706,8 +988,29 @@ class MainWindow(QMainWindow):
             self.send_commands([f"recipe give @a {full}"])
         elif element.type == "ore":
             self.send_commands([f"execute at @a run place feature {full} ~2 ~-3 ~2"])
+        elif element.type == "loot":
+            self.send_commands([f"loot give @a loot {self.workspace.project.mod_id}:{element.table_id_path}"])
+        elif element.type == "advancement":
+            self.send_commands([f"advancement grant @a only {full}"])
+        elif element.type == "mob":
+            from modstudio.core.mob_element import HOSTILE
+
+            commands = [f"execute at @p positioned ^ ^ ^3 run function "
+                        f"{self.workspace.project.mod_id}:{element.function_path}"]
+            if element.base in HOSTILE:
+                # The test server starts on Peaceful, where monsters vanish at once.
+                commands.insert(0, "difficulty easy")
+                self.toast("Switched the test server to Easy so your monster stays.", "info")
+            self.send_commands(commands)
+        elif element.type == "dimension":
+            self.send_commands([f"execute as @p run function {self.workspace.project.mod_id}:{element.function_path}"])
+        elif element.type == "structure":
+            self.send_commands([f"execute at @p rotated as @p positioned ^ ^ ^3 run "
+                                f"{element.place_command(self.workspace.project.mod_id)}"])
         else:
             count = 64 if element.type == "block" else getattr(element, "stack_size", 64)
+            if getattr(element, "item_kind", "plain") in ("sword", "pickaxe", "axe", "shovel"):
+                count = 1
             self.send_commands([f"give @a {full} {count}"])
 
     # ================================================================ running
@@ -864,10 +1167,11 @@ class MainWindow(QMainWindow):
                 self._update_banner(self._current_elements())
             else:
                 self.play.card_build.status.set_state("error")
-                self.toast("The build failed. Press Explain a crash to see why.", "error", 5000)
+                self.toast("The build failed.", "error", 9000,
+                           ("Explain", lambda: self._explain_instance("build")))
         if crashed and key != "build":
-            self.toast(f"{INSTANCES[key].label} stopped with an error. Press Explain a crash for a plain-words "
-                       "reading.", "error", 5500)
+            self.toast(f"{INSTANCES[key].label} stopped with an error.", "error", 9000,
+                       ("Explain", lambda k=key: self._explain_instance(k)))
 
     def _current_elements(self) -> list[Element]:
         return [self.elements_list.item(i).data(Qt.UserRole) for i in range(self.elements_list.count())]
@@ -975,12 +1279,15 @@ class MainWindow(QMainWindow):
         sha = self.snapshots.save_checkpoint(message.strip() or None)
         self.toast("Saved." if sha else "Nothing changed since the last save point.", "success" if sha else "info")
         self._refresh_history()
+        if sha:
+            self._auto_backup()
 
     def mark_working(self) -> None:
         if self.snapshots:
             self.snapshots.mark_working()
             self.toast("Marked as working. You can always come back to this version.", "success")
             self._refresh_history()
+            self._auto_backup()
 
     def _confirm(self, title: str, text: str) -> bool:
         return QMessageBox.question(self, title, text) == QMessageBox.Yes

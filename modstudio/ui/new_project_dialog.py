@@ -356,7 +356,7 @@ class NewProjectDialog(QDialog):
         self.btn_next.setVisible(index < 3)
         self.btn_cancel.setVisible(index < 3)
         self.btn_next.setText("Create my mod" if index == 2 else "Next")
-        self.btn_next.setIcon(icons.icon("sparkle" if index == 2 else "next", "#062016", 18))
+        self.btn_next.setIcon(icons.icon("sparkle" if index == 2 else "next", theme.PRIMARY_TEXT, 18))
 
     def _back(self) -> None:
         self.stack.slide_to(max(0, self.stack.currentIndex() - 1))

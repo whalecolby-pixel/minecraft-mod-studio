@@ -18,6 +18,13 @@ def run(argv: list[str]) -> int:
     app.setApplicationName("Minecraft Mod Studio")
     app.setApplicationVersion(__version__)
     app.setDesktopFileName("minecraft-mod-studio")
+    from modstudio.core.settings import Settings
+
+    try:
+        settings = Settings.load()
+        theme.configure(settings.ui_theme, settings.ui_accent)
+    except Exception:  # noqa: BLE001 - a broken settings file must not stop the app
+        pass
     theme.apply(app)
     from modstudio.ui.main_window import MainWindow
     from modstudio.ui.widgets import logo_pixmap

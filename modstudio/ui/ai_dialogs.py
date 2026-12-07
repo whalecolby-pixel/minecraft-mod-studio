@@ -8,7 +8,8 @@ from pathlib import Path
 
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+    QVBoxLayout, QWidget,
 )
 
 from modstudio.core import ai_explain, crash
@@ -16,66 +17,127 @@ from modstudio.core.settings import Settings
 from modstudio.core.versions import LOADER_LABELS
 from modstudio.core.workspace import Workspace
 from modstudio.ui.background import run_in_background
+from modstudio.ui.widgets import button, label
+
+
+class _FindingCard(QFrame):
+    def __init__(self, finding: crash.Finding, on_action, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
+        layout.addWidget(label(finding.title, "h3", wrap=True))
+        layout.addWidget(label(finding.advice, "", wrap=True))
+        if finding.evidence:
+            layout.addWidget(label(finding.evidence, "faint", wrap=True, selectable=True))
+        if finding.actions and on_action:
+            row = QHBoxLayout()
+            for text, action in finding.actions:
+                row.addWidget(button(text, lambda _c=False, a=action: on_action(a), "primary" if not row.count()
+                                     else ""))
+            row.addStretch(1)
+            layout.addLayout(row)
 
 
 class CrashDialog(QDialog):
     def __init__(self, workspace: Workspace, settings: Settings, console_text: dict[str, str],
-                 instance: str = "client1", parent: QWidget | None = None):
+                 instance: str = "client1", parent: QWidget | None = None, on_action=None):
         super().__init__(parent)
         self.workspace = workspace
         self.settings = settings
         self.console_text = console_text
+        self.on_action = on_action
         self.report: crash.CrashReport | None = None
-        self.setWindowTitle("Explain Crash")
-        self.resize(860, 640)
+        self.setWindowTitle("Explain a crash")
+        self.resize(900, 700)
 
         self.instance = QComboBox()
-        for key, label in (("client1", "Client 1"), ("client2", "Client 2"), ("server", "Server"), ("build", "Build")):
-            self.instance.addItem(label, key)
+        for key, text in (("client1", "Player 1"), ("client2", "Player 2"), ("server", "Server"), ("build", "Build")):
+            self.instance.addItem(text, key)
         self.instance.setCurrentIndex(max(0, self.instance.findData(instance)))
         self.instance.currentIndexChanged.connect(lambda _i: self.load())
-        self.source = QLabel()
-        self.diagnosis = QPlainTextEdit(readOnly=True)
+        self.source = label("", "faint", wrap=True)
+        self.cards = QVBoxLayout()
+        self.cards.setSpacing(10)
+        cards_host = QWidget()
+        host_layout = QVBoxLayout(cards_host)
+        host_layout.setContentsMargins(0, 0, 6, 0)
+        host_layout.addLayout(self.cards)
+        host_layout.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(cards_host)
         self.claude = QPlainTextEdit(readOnly=True)
-        self.claude.setPlaceholderText("Ask Claude for a plain-words explanation (needs an Anthropic API key in Settings).")
+        self.claude.setPlaceholderText("Ask Claude for a plain-words explanation (needs an Anthropic API key in "
+                                       "Settings).")
+        self.claude.setMaximumHeight(150)
         self.excerpt = QPlainTextEdit(readOnly=True)
         self.ask = QPushButton("Ask Claude")
         self.ask.clicked.connect(self.ask_claude)
-        copy = QPushButton("Copy Report")
+        copy = QPushButton("Copy report")
         copy.clicked.connect(self.copy)
+        self.show_log = QPushButton("Show the log")
+        self.show_log.setCheckable(True)
+        self.show_log.toggled.connect(self.excerpt.setVisible)
+        self.excerpt.setVisible(False)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("Instance:"))
+        top.addWidget(label("What crashed:", ""))
         top.addWidget(self.instance)
         top.addWidget(self.source, 1)
         buttons = QHBoxLayout()
         buttons.addWidget(self.ask)
         buttons.addWidget(copy)
+        buttons.addWidget(self.show_log)
         buttons.addStretch(1)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(10)
+        layout.addWidget(label("What went wrong", "h2"))
         layout.addLayout(top)
-        layout.addWidget(QLabel("<b>What the studio found</b>"))
-        layout.addWidget(self.diagnosis, 2)
-        layout.addWidget(QLabel("<b>Claude's explanation</b>"))
-        layout.addWidget(self.claude, 2)
-        layout.addWidget(QLabel("<b>Log excerpt</b>"))
+        layout.addWidget(scroll, 3)
+        layout.addWidget(label("Claude's explanation", "h3"))
+        layout.addWidget(self.claude)
         layout.addWidget(self.excerpt, 3)
         layout.addLayout(buttons)
         self.load()
 
+    def _act(self, action: str) -> None:
+        if self.on_action:
+            self.accept()
+            self.on_action(action)
+
     def load(self) -> None:
         key = self.instance.currentData()
         self.report = crash.load_crash(self.workspace.root, key, self.console_text.get(key, ""))
+        while self.cards.count():
+            widget = self.cards.takeAt(0).widget()
+            if widget:
+                widget.deleteLater()
         self.claude.clear()
         if not self.report:
-            self.source.setText("No crash report or error found for this instance.")
-            self.diagnosis.setPlainText("")
+            self.source.setText("")
+            self.cards.addWidget(label("No crash or error found here. If something went wrong, pick what crashed "
+                                       "above (Player 1, Server or Build).", "muted", wrap=True))
             self.excerpt.setPlainText("")
             self.ask.setEnabled(False)
             return
+        try:
+            elements = self.workspace.element_store.load_all()
+        except Exception:  # noqa: BLE001 - a broken element file must not stop the explainer
+            elements = []
+        crash.locate(self.report, self.workspace.root, self.workspace.project.package, elements)
         self.ask.setEnabled(True)
         self.source.setText(f"From: {self.report.source}")
-        self.diagnosis.setPlainText(self.report.summary)
+        for finding in self.report.findings:
+            self.cards.addWidget(_FindingCard(finding, self._act if self.on_action else None))
+        if not self.report.findings:
+            self.cards.addWidget(label(self.report.summary, "muted", wrap=True))
         self.excerpt.setPlainText(crash.excerpt(self.report.text, 12000))
 
     def ask_claude(self) -> None:

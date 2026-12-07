@@ -44,6 +44,7 @@ NODE_SPECS: dict[str, tuple[str, str, list[tuple[str, str, str, object]]]] = {
     "sneaking": ("Player is sneaking", "condition", []),
     "holding": ("Player holds item", "condition", [("item", "Item", "item", "minecraft:diamond")]),
     "creative": ("Player is in creative", "condition", []),
+    "setting_on": ("A setting is on", "condition", [("setting", "Setting", "setting", "")]),
     "message": ("Send a chat message", "action", [("text", "Message", "text", "Hello!")]),
     "give": ("Give items", "action", [("item", "Item", "item", "minecraft:diamond"), ("count", "Count", "int", 1)]),
     "sound": ("Play a sound", "action", [("sound", "Sound", "sound", "minecraft:entity.experience_orb.pickup")]),
@@ -54,6 +55,10 @@ NODE_SPECS: dict[str, tuple[str, str, list[tuple[str, str, str, object]]]] = {
     "set_block": ("Place a block", "action", [("block", "Block", "block", "minecraft:gold_block"),
                                              ("where", "Where", "choice:here|above", "above")]),
     "summon": ("Spawn a mob", "action", [("entity", "Mob", "entity", "minecraft:pig")]),
+    "spawn_mob": ("Spawn one of my mobs", "action", [("mob", "My mob", "mob", "")]),
+    "go_to_dimension": ("Go to a dimension", "action", [("dimension", "Dimension", "dimension", "")]),
+    "place_structure": ("Place a structure", "action", [("structure", "Structure", "structure", ""),
+                                                      ("where", "Where", "choice:here|in front", "in front")]),
     "xp": ("Give experience", "action", [("amount", "Points", "int", 10)]),
     "command": ("Run a command", "action", [("command", "Command", "text", "say hi")]),
     "open_screen": ("Open a screen", "action", [("screen", "Screen", "screen", "")]),
@@ -105,7 +110,7 @@ class EventElement(Element):
                 return self.node(target)
         return None
 
-    def validate(self, screens: set[str] | None = None) -> list[str]:
+    def validate(self, screens: set[str] | None = None, settings: set[str] | None = None) -> list[str]:
         problems = []
         if not NAME_RE.match(self.name):
             problems.append("Event name must be lowercase letters, digits and _, starting with a letter.")
@@ -140,6 +145,19 @@ class EventElement(Element):
                                     "triggers.")
                 if screens is not None and params.get("screen") not in screens:
                     problems.append(f"Open a screen: there is no screen named {params.get('screen')!r}.")
+            if kind == "spawn_mob" and not NAME_RE.match(str(params.get("mob", ""))):
+                problems.append("Spawn one of my mobs: pick one of your mobs (make one with Add > Mob).")
+            if kind == "go_to_dimension" and not re.match(r"^(minecraft:[a-z_]+|[a-z][a-z0-9_]*)$",
+                                                          str(params.get("dimension", ""))):
+                problems.append("Go to a dimension: pick a dimension (make your own with Add > Dimension).")
+            if kind == "place_structure" and not NAME_RE.match(str(params.get("structure", ""))):
+                problems.append("Place a structure: pick one of your structures (import one with Add > Structure).")
+            if kind == "setting_on":
+                setting = str(params.get("setting", ""))
+                if not re.match(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$", setting):
+                    problems.append("A setting is on: pick a yes/no setting from a settings page.")
+                elif settings is not None and setting not in settings:
+                    problems.append(f"A setting is on: there is no yes/no setting {setting!r}.")
             if kind == "command" and not str(params.get("command", "")).strip().lstrip("/"):
                 problems.append("Run a command: the command is empty.")
         for link in self.links:
@@ -171,13 +189,24 @@ class EventElement(Element):
             return f"setblock ~ ~{1 if p.get('where') == 'above' else 0} ~ {nid('block')}"
         if kind == "summon":
             return f"summon {nid('entity')} ~ ~1 ~"
+        if kind == "spawn_mob":
+            return f"execute positioned ~ ~1 ~ run function {mod_id}:spawn/{p.get('mob', '')}"
+        if kind == "go_to_dimension":
+            target = str(p.get("dimension", ""))
+            if ":" in target:
+                from modstudio.core.worldgen import go_to_commands
+                return "\n".join(go_to_commands(target, mod_id))
+            return f"function {mod_id}:go/{target}"
+        if kind == "place_structure":
+            where = "^ ^ ^2" if p.get("where") == "in front" else "~ ~ ~"
+            return f"execute positioned {where} run place template {mod_id}:{p.get('structure', '')}"
         if kind == "xp":
             return f"experience add @s {int(float(p.get('amount', 1)))} points"
         if kind == "command":
             return str(p.get("command", "")).strip().lstrip("/")
         raise ValueError(kind)
 
-    def condition_for(self, node: dict, mod_id: str) -> str:
+    def condition_for(self, node: dict, mod_id: str, package: str = "") -> str:
         kind, p = node["kind"], node.get("params", {})
         if kind == "chance":
             return f"level.getRandom().nextFloat() < {float(p.get('percent', 50)) / 100:.4f}f"
@@ -185,6 +214,9 @@ class EventElement(Element):
             return "player.isShiftKeyDown()"
         if kind == "creative":
             return "player.isCreative()"
+        if kind == "setting_on":
+            from modstudio.core.config_element import setting_condition
+            return setting_condition(str(p.get("setting", "")), package)
         if kind == "holding":
             item = full_id(str(p.get("item", "")), mod_id)
             return f"BuiltInRegistries.ITEM.getKey(player.getMainHandItem().getItem()).toString().equals({java_string(item)})"
@@ -205,7 +237,7 @@ class EventElement(Element):
                     yes, no = self.next_of(node["id"], "yes"), self.next_of(node["id"], "no")
                     if not yes and not no:
                         return
-                    lines.append("    " * pad + f"if ({self.condition_for(node, mod_id)}) {{")
+                    lines.append("    " * pad + f"if ({self.condition_for(node, mod_id, package)}) {{")
                     emit(yes, depth + 1, pad + 1, seen)
                     if no:
                         lines.append("    " * pad + "} else {")
@@ -218,7 +250,8 @@ class EventElement(Element):
                             screen = class_name(str(node.get("params", {}).get("screen", "")), "Screen")
                             lines.append("    " * pad + f"{package}.client.ModScreens.open{screen}();")
                     elif side == "server":
-                        lines.append("    " * pad + f"ModEvents.run(serverPlayer, pos, {java_string(self.command_for(node, mod_id))});")
+                        for command in self.command_for(node, mod_id).split("\n"):
+                            lines.append("    " * pad + f"ModEvents.run(serverPlayer, pos, {java_string(command)});")
                 node = self.next_of(node["id"], "next")
                 depth += 1
 

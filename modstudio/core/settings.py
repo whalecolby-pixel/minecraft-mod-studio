@@ -35,8 +35,20 @@ class Settings:
     default_workspace_root: str = str(Path.home() / "ModStudioProjects")
     recent_projects: list[str] = field(default_factory=list)
     curseforge_api_key: str = ""
+    # The person's own GitHub token, for backups (see core/backup.py).
+    github_token: str = ""
+    # Upload tokens for publishing (see core/publish.py).
+    modrinth_token: str = ""
+    curseforge_upload_token: str = ""
     # Optional: lets "Ask Claude" explain crashes (else ANTHROPIC_API_KEY is used).
     anthropic_api_key: str = ""
+    # The app's own look: "dark" or "light", and an accent from ui.theme.ACCENTS.
+    ui_theme: str = "dark"
+    ui_accent: str = "mint"
+    # Guided tutorials: id -> number of steps done; finished ids.
+    tutorial_progress: dict[str, int] = field(default_factory=dict)
+    tutorials_done: list[str] = field(default_factory=list)
+    tutorials_offered: bool = False
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":

@@ -9,8 +9,10 @@ from pathlib import Path
 
 from modstudio.core import gradle_wrapper
 from modstudio.core import bbmodel
+from modstudio.core import item_java
 from modstudio.core.elements import (
-    BlockElement, Element, ElementError, ElementStore, ItemElement, RecipeElement, SoundElement, placeholder_png,
+    BlockElement, Element, ElementError, ElementStore, ItemElement, RecipeElement, SoundElement, default_texture,
+    placeholder_png,
 )
 from modstudio.core.generator import RenderReport, pack_manifest, pack_name, render_element, render_pack
 from modstudio.core.settings import Settings
@@ -41,6 +43,12 @@ class Project:
     imported: bool = False
     run_style: str = ""
     imported_main_class: str = ""
+    # GitHub backup: "owner/name" of the private repository, and whether save points push to it.
+    backup_repo: str = ""
+    auto_backup: bool = False
+    # Publishing: the Modrinth project id/slug and CurseForge project id this mod uploads to.
+    modrinth_project: str = ""
+    curseforge_project: str = ""
 
     @property
     def main_class(self) -> str:
@@ -85,6 +93,8 @@ def element_context(elements: list[Element]) -> dict:
         "custom_models": {},
         "events": [e for e in elements if e.type == "event"],
         "screens": [e for e in elements if e.type == "screen"],
+        "configs": [e for e in elements if e.type == "config"],
+        "biomes": [e for e in elements if e.type == "biome"],
         "packets": [e for e in elements if e.type == "packet"],
         "mixins": [e for e in elements if e.type == "mixin"],
         "ores": [e for e in elements if e.type == "ore"],
@@ -111,6 +121,10 @@ def template_context(project: Project, settings: Settings, elements: list[Elemen
         "f": mcversions.features(project.mc_version),
         "dirs": mcversions.data_dirs(project.mc_version),
         "rl": lambda namespace, path: mcversions.identifier_java(project.mc_version, namespace, path),
+        "item_props": lambda item: item_java.props_suffix(item, project.mc_version),
+        "item_new": lambda item, props: item_java.new_item(item, props, project.mc_version),
+        "item_imports": lambda items: "\n".join(item_java.imports(items, project.mc_version)),
+        "item_model_parent": item_java.model_parent,
         "authors": project.authors,
         "description": project.description,
         "settings": settings,
@@ -128,11 +142,52 @@ def unsupported_kinds(project: "Project") -> set[str]:
 
 def check_pack_support(pack: str, elements: list[Element], project: Project) -> None:
     """Cross-element checks, and element types the pack cannot generate yet (pack.json "unsupported")."""
-    screens = {e.name for e in elements if e.type == "screen"}
+    screens = {e.name for e in elements if e.type in ("screen", "config")}
+    settings = {s for e in elements if e.type == "config" for s in e.setting_ids()}
     problems = []
     for element in elements:
         if element.type == "event":
-            problems += [f"{element.name}.json: {p}" for p in element.validate(screens)]
+            problems += [f"{element.name}.json: {p}" for p in element.validate(screens, settings)]
+    from modstudio.core.data_elements import check_parents
+
+    problems += check_parents(elements)
+    mob_loot = {e.name for e in elements if e.type == "loot" and e.kind == "mob"}
+    mobs = {e.name for e in elements if e.type == "mob"}
+    for element in elements:
+        if element.type == "event":
+            for node in element.nodes:
+                mob = node.get("params", {}).get("mob", "")
+                if node.get("kind") == "spawn_mob" and mob not in mobs:
+                    problems.append(f"{element.name}.json: there is no mob named {mob!r}.")
+    biomes = {e.name for e in elements if e.type == "biome"}
+    dimensions = {e.name for e in elements if e.type == "dimension"}
+    structures = {e.name for e in elements if e.type == "structure"}
+    from modstudio.core.worldgen import mixed_realms
+
+    biome_bases = {e.name: e.base for e in elements if e.type == "biome"}
+    for element in elements:
+        if element.type == "dimension" and mixed_realms(element.biomes, biome_bases):
+            problems.append(f"{element.name}.json: Overworld, Nether and End biomes cannot share one dimension "
+                            "(Minecraft cannot fit their trees and plants together). Use biomes from one of them.")
+        refs = (element.biomes if element.type == "dimension" else
+                element.places if element.type == "structure" and element.generate else [])
+        for ref in refs:
+            if ":" not in ref and not ref.startswith("#") and ref not in biomes:
+                problems.append(f"{element.name}.json: there is no biome named {ref!r}.")
+        if element.type == "event":
+            for node in element.nodes:
+                params = node.get("params", {})
+                if node.get("kind") == "go_to_dimension":
+                    target = params.get("dimension", "")
+                    if ":" not in target and target not in dimensions:
+                        problems.append(f"{element.name}.json: there is no dimension named {target!r}.")
+                if node.get("kind") == "place_structure" and params.get("structure", "") not in structures:
+                    problems.append(f"{element.name}.json: there is no structure named "
+                                    f"{params.get('structure', '')!r}.")
+    for element in elements:
+        if element.type == "mob" and element.drops and element.drops not in mob_loot:
+            problems.append(f"{element.name}.json: drops {element.drops!r} is not one of your 'What a mob drops' "
+                            "loot tables.")
     unsupported = set(pack_manifest(pack).get("unsupported", [])) | unsupported_kinds(project)
     kinds = sorted({e.kind_label for e in elements if e.type in unsupported})
     if kinds:
@@ -245,6 +300,14 @@ class Workspace:
             report.extend(element_report)
             owned += element_report.produced
             owned += self._write_assets(element)
+            if hasattr(element, "data_files"):
+                for rel, data in element.data_files(self.project.mod_id, self.project.mc_version).items():
+                    text = data if isinstance(data, str) else json.dumps(data, indent=2) + "\n"
+                    owned.append(_copy_if_changed(text.encode("utf-8"), self.root / "src/main/resources" / rel))
+        from modstudio.core import translations
+
+        lang_dir = self.root / "src/main/resources/assets" / self.project.mod_id / "lang"
+        owned += translations.write_lang_files(self.project, store, lang_dir)
         report.removed += self._remove_stale(owned)
         return report
 
@@ -256,11 +319,15 @@ class Workspace:
             source = store.sound_for(element.name)
             return [_copy_if_changed(source.read_bytes(), assets / "sounds" / f"{element.name}.ogg")] \
                 if source.exists() else []
+        if element.type == "structure":
+            source = store.structure_for(element.name)
+            target = self.root / "src/main/resources" / element.nbt_path(self.project.mod_id, self.project.mc_version)
+            return [_copy_if_changed(source.read_bytes(), target)] if source.exists() else []
         if element.type not in ("item", "block"):
             return []
         folder = assets / "textures" / ("block" if element.type == "block" else "item")
         source = store.texture_for(element.name)
-        data = source.read_bytes() if source.exists() else placeholder_png(element.name, element.type)
+        data = source.read_bytes() if source.exists() else default_texture(element)
         written = [_copy_if_changed(data, folder / f"{element.name}.png")]
         if element.custom_model:
             for extra in store.extra_textures(element.name):

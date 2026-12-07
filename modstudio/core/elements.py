@@ -104,6 +104,14 @@ class ItemElement(Element):
     fire_resistant: bool = False
     # The Blockbench file the custom model was imported from (watched for changes).
     model_source: str = ""
+    # plain, sword, pickaxe, axe, shovel or food (see core/item_java.py).
+    item_kind: str = "plain"
+    tool_tier: str = "iron"
+    attack_damage: float = 3.0
+    attack_speed: float = -2.4
+    nutrition: int = 4
+    saturation: float = 0.3
+    always_edible: bool = False
     type: str = "item"
 
     kind_label = "Item"
@@ -117,6 +125,21 @@ class ItemElement(Element):
             problems.append("Stack size must be between 1 and 99.")
         if self.rarity not in RARITIES:
             problems.append(f"Rarity must be one of {', '.join(RARITIES)}.")
+        from .item_java import ITEM_KINDS, TOOL_TIERS
+        if self.item_kind not in ITEM_KINDS:
+            problems.append(f"Item kind must be one of {', '.join(ITEM_KINDS)}.")
+        if self.item_kind in ("sword", "pickaxe", "axe", "shovel"):
+            if self.tool_tier not in TOOL_TIERS:
+                problems.append(f"Tool material must be one of {', '.join(TOOL_TIERS)}.")
+            if not 0 <= float(self.attack_damage) <= 100:
+                problems.append("Attack damage must be between 0 and 100.")
+            if not -4 <= float(self.attack_speed) <= 10:
+                problems.append("Attack speed must be between -4 and 10 (swords are -2.4).")
+        if self.item_kind == "food":
+            if not 0 <= int(self.nutrition) <= 20:
+                problems.append("Food points must be between 0 and 20 (bread is 5).")
+            if not 0 <= float(self.saturation) <= 5:
+                problems.append("Saturation must be between 0 and 5 (bread is 0.6).")
         return problems
 
 
@@ -388,6 +411,13 @@ class ElementStore:
     def sound_for(self, name: str) -> Path:
         return self.sounds_dir / f"{name}.ogg"
 
+    @property
+    def structures_dir(self) -> Path:
+        return self.dir / "structures"
+
+    def structure_for(self, name: str) -> Path:
+        return self.structures_dir / f"{name}.nbt"
+
     def extra_textures(self, name: str) -> list[Path]:
         """Second and later textures of an imported model: <name>_1.png, <name>_2.png, ..."""
         if not self.textures_dir.is_dir():
@@ -418,7 +448,7 @@ class ElementStore:
         return element
 
     def save(self, element: Element, texture_source: Path | None = None, old_name: str | None = None,
-             sound_source: Path | None = None) -> None:
+             sound_source: Path | None = None, structure_data: bytes | None = None) -> None:
         problems = element.validate()
         if problems:
             raise ElementError("\n".join(problems))
@@ -427,7 +457,13 @@ class ElementStore:
         if element.type == "sound" and sound_source is None and not (
                 self.sound_for(old_name or element.name).exists()):
             raise ElementError("Choose a sound file (.ogg, or .wav/.mp3 if ffmpeg is installed).")
+        if element.type == "structure" and structure_data is None and not (
+                self.structure_for(old_name or element.name).exists()):
+            raise ElementError("Choose a structure file (.nbt from a structure block, or .schem from WorldEdit).")
         self.dir.mkdir(parents=True, exist_ok=True)
+        if structure_data is not None:
+            self.structures_dir.mkdir(parents=True, exist_ok=True)
+            self.structure_for(element.name).write_bytes(structure_data)
         if texture_source is not None:
             data = Path(texture_source).read_bytes()
             if not data.startswith(PNG_MAGIC):
@@ -443,6 +479,8 @@ class ElementStore:
                 moves.append((self.texture_for(old_name), self.texture_for(element.name)))
             if sound_source is None:
                 moves.append((self.sound_for(old_name), self.sound_for(element.name)))
+            if structure_data is None:
+                moves.append((self.structure_for(old_name), self.structure_for(element.name)))
             for extra in self.extra_textures(old_name):
                 suffix = extra.name[len(old_name):]
                 moves.append((extra, self.textures_dir / f"{element.name}{suffix}"))
@@ -465,7 +503,7 @@ class ElementStore:
 
     def delete(self, name: str) -> None:
         self.remove_model(name)
-        for path in (self.path_for(name), self.texture_for(name), self.sound_for(name)):
+        for path in (self.path_for(name), self.texture_for(name), self.sound_for(name), self.structure_for(name)):
             if path.exists():
                 path.unlink()
 
@@ -533,3 +571,16 @@ def placeholder_png(name: str, kind: str) -> bytes:
 # Designer elements (Milestone 7) live in their own module; register them here so
 # from_json and ElementStore know them.
 import modstudio.core.designers  # noqa: E402,F401
+import modstudio.core.data_elements  # noqa: E402,F401
+
+
+def default_texture(element: Element) -> bytes:
+    """The picture an element gets before someone picks or paints one."""
+    kind = getattr(element, "item_kind", "plain")
+    if element.type == "item" and kind in ("sword", "pickaxe", "axe", "shovel", "food"):
+        from modstudio.core import pixel_art
+        return pixel_art.picture(kind, "#d94a6a" if kind == "food" else "#9fb7c9")
+    return placeholder_png(element.name, element.type)
+import modstudio.core.config_element  # noqa: E402,F401
+import modstudio.core.mob_element  # noqa: E402,F401
+import modstudio.core.worldgen  # noqa: E402,F401
