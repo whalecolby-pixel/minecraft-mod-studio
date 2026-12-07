@@ -135,6 +135,7 @@ class MainWindow(QMainWindow):
         more.addAction("Open the mod's folder", self.open_folder)
         more.addAction("Rebuild project files", lambda: self.regenerate(quiet=False))
         more.addAction("Translations…", self.open_translations)
+        more.addAction("Health check…", self.open_health_check)
         more.addSeparator()
         more.addAction("Connect an AI helper…", self.open_connect_ai)
         self.content.btn_more.setMenu(more)
@@ -186,6 +187,8 @@ class MainWindow(QMainWindow):
         self.share.ai.connect(self.open_connect_ai)
         self.share.add_card("recipe", "Translations", "Give your items and blocks names in other languages, all "
                             "in one table.", theme.PINK, self.open_translations)
+        self.share.add_card("check", "Health check", "Is your mod fast, and does it work with JEI, Sodium and "
+                            "other popular mods?", theme.ACCENT, self.open_health_check)
 
         self.pages = AnimatedStack()
         for page in (self.home, self.content, self.code, self.play, self.share):
@@ -369,6 +372,15 @@ class MainWindow(QMainWindow):
                                 "Use Rebuild project files when you are back online.")
         finally:
             self.unsetCursor()
+
+    def open_health_check(self) -> None:
+        if self.workspace and not self.workspace.project.imported:
+            from modstudio.ui.health_dialog import HealthDialog
+
+            HealthDialog(self).exec()
+        elif self.workspace:
+            self.toast("The health check looks at things made in the studio, so it is not available for "
+                       "imported mods yet.", "info", 4500)
 
     def open_mods(self) -> None:
         if self.workspace:
