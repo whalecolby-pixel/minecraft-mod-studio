@@ -310,8 +310,8 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "execute as @e[tag=nether_traveller] run function smoke_mod:go/ember_world": "",
         # Mobs moved to another dimension arrive a moment later.
         "#wait-travel": "",
-        "execute as @e[tag=traveller] at @s if dimension smoke_mod:crystal_world": "Test passed",
-        "execute as @e[tag=nether_traveller] at @s if dimension smoke_mod:ember_world": "Test passed",
+        "execute in smoke_mod:crystal_world if entity @e[tag=traveller,distance=0..]": "Test passed",
+        "execute in smoke_mod:ember_world if entity @e[tag=nether_traveller,distance=0..]": "Test passed",
         # Where they ended up (printed to help when the checks above fail).
         "data get entity @e[tag=traveller,limit=1] Pos": "",
         "data get entity @e[tag=nether_traveller,limit=1] Pos": "",
