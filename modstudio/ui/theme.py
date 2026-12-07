@@ -188,6 +188,8 @@ QTabBar::tab {{
     background: transparent; color: {MUTED}; padding: 8px 16px; margin-right: 4px;
     border-top-left-radius: 10px; border-top-right-radius: 10px; font-weight: 600;
 }}
+QTabBar::close-button {{ image: url("{{close_x}}"); subcontrol-position: right; margin-left: 4px; }}
+QTabBar::close-button:hover {{ background: {SURFACE_3}; border-radius: 4px; }}
 QTabBar::tab:hover {{ color: {TEXT}; background: {SURFACE}; }}
 QTabBar::tab:selected {{ color: {TEXT}; background: {SURFACE}; border: 1px solid {BORDER}; border-bottom: none; }}
 
@@ -203,6 +205,18 @@ QPlainTextEdit#console {{
     font-family: "{MONO_FAMILY}", "DejaVu Sans Mono", Consolas, Menlo, monospace; font-size: 9pt;
     background: #0a0b12; border: 1px solid {BORDER}; border-radius: 12px; padding: 8px; color: #c9cee6;
 }}
+
+QPlainTextEdit#code {{
+    font-family: "{MONO_FAMILY}", "DejaVu Sans Mono", Consolas, Menlo, monospace;
+    background: {BG}; border: 1px solid {BORDER}; border-radius: 0px; padding: 0px; color: #dfe3f5;
+    selection-background-color: {alpha(ACCENT_2, 0.30)};
+}}
+QTreeView#fileTree {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; padding: 6px; outline: none;
+}}
+QTreeView#fileTree::item {{ padding: 4px 4px; border-radius: 6px; }}
+QTreeView#fileTree::item:hover {{ background: {SURFACE_2}; }}
+QTreeView#fileTree::item:selected {{ background: {alpha(ACCENT, 0.18)}; color: {TEXT}; }}
 
 QMenu {{ background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 10px; padding: 6px; }}
 QMenu::item {{ padding: 8px 18px; border-radius: 7px; }}
@@ -262,7 +276,8 @@ def _with_arrows(sheet: str) -> str:
     paths = {}
     for key, name, angle, color, width in (("arrow_down", "next", 90, MUTED, 2.4),
                                            ("arrow_up", "next", -90, MUTED, 2.4),
-                                           ("check_mark", "check", 0, "#0b0d17", 3.0)):
+                                           ("check_mark", "check", 0, "#0b0d17", 3.0),
+                                           ("close_x", "close", 0, MUTED, 2.2)):
         path = folder / f"{key}.png"
         if not path.exists():
             from PySide6.QtGui import QTransform

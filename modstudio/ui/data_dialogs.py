@@ -38,10 +38,12 @@ def _slug(text: str) -> str:
 class RecipeDialog(QDialog):
     """Pick a station, fill the grid with item ids, name the result."""
 
-    def __init__(self, store: ElementStore, mod_items: list[str], recipe: RecipeElement | None = None,
-                 parent: QWidget | None = None):
+    def __init__(self, store: ElementStore | None, mod_items: list[str], recipe: RecipeElement | None = None,
+                 parent: QWidget | None = None, saver=None, show_name: bool = True):
+        """``saver``: called with the recipe instead of saving it to ``store`` (imported mods)."""
         super().__init__(parent)
         self.store = store
+        self.saver = saver
         self.original = recipe
         self.setWindowTitle(f"Edit Recipe: {recipe.name}" if recipe else "New Recipe")
         self.setMinimumWidth(680)
@@ -122,6 +124,8 @@ class RecipeDialog(QDialog):
         form.addRow("Ingredients", self.pages)
         form.addRow("Makes", out)
         form.addRow("Recipe name", self.name)
+        if not show_name:
+            form.setRowVisible(self.name, False)
         note = QLabel("<small>Type ids like <b>ruby</b> (this mod), <b>minecraft:diamond</b>, or a tag such as "
                       "<b>#minecraft:planks</b>. Recipes load when the world loads (or after /reload).</small>")
         note.setWordWrap(True)
@@ -186,8 +190,15 @@ class RecipeDialog(QDialog):
 
     def _save(self) -> None:
         try:
-            self.store.save(self.recipe(), old_name=self.original.name if self.original else None)
-        except (ElementError, OSError) as exc:
+            if self.saver:
+                recipe = self.recipe()
+                problems = recipe.validate()
+                if problems:
+                    raise ElementError("\n".join(problems))
+                self.saver(recipe)
+            else:
+                self.store.save(self.recipe(), old_name=self.original.name if self.original else None)
+        except (ElementError, OSError, ValueError) as exc:
             QMessageBox.warning(self, "Cannot save", str(exc))
             return
         self.accept()
