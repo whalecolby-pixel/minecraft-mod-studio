@@ -64,7 +64,9 @@ def test_dimension_files_and_travel():
     files = old.data_files("mymod", "1.20.1")
     assert files["data/mymod/dimension/hot.json"]["generator"]["biome_source"]["type"] == "minecraft:checkerboard"
     assert "under 120" in files["data/mymod/functions/go/hot.mcfunction"]
-    assert "tp @s" not in files["data/mymod/functions/go/hot.mcfunction"]
+    # Before 1.20.2 a mob is moved with /tp first (spreadplayers alone left it behind on Forge 1.20.1).
+    assert "execute in mymod:hot run tp @s 0 100 0\n" in files["data/mymod/functions/go/hot.mcfunction"]
+    assert "execute at @s[type=minecraft:player] run spreadplayers" in files["data/mymod/functions/go/hot.mcfunction"]
     flat = DimensionElement("flat", "Flat", terrain="flat").dimension_json("mymod")
     assert flat["generator"]["type"] == "minecraft:flat"
     assert DimensionElement("x", "X", biomes=[]).validate()

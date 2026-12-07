@@ -271,15 +271,17 @@ class DimensionElement(Element):
         folder = "functions" if versions.features(mc_version)["plural_data"] else "function"
         go = (f"# Takes the player to {self.display_name} (near 0, 0, on safe ground).\n"
               f"# Made in Minecraft Mod Studio. Use it with /execute as <player> run function {mod_id}:{self.function_path}\n"
-              + "".join(c + "\n" for c in go_to_commands(self.name, mod_id, self.terrain)))
+              + "".join(c + "\n" for c in go_to_commands(self.name, mod_id, self.terrain, mc_version)))
         return {f"data/{mod_id}/dimension/{self.name}.json": self.dimension_json(mod_id),
                 f"data/{mod_id}/{folder}/{self.function_path}.mcfunction": go}
 
 
-def go_to_commands(dimension: str, mod_id: str, terrain: str = "normal") -> list[str]:
+def go_to_commands(dimension: str, mod_id: str, terrain: str = "normal", mc_version: str = "") -> list[str]:
     """Commands that move @s to a safe spot near 0, 0 in a dimension.
 
     ``terrain`` is the terrain of your own dimension (so a nether-like world lands below its ceiling).
+    Before 1.20.2 (seen on Forge 1.20.1) /spreadplayers can leave a mob in its own dimension, so
+    there @s is first moved with /tp, and players are then spread out inside the new dimension.
     """
     full = full_ref(dimension, mod_id)
     if full in VANILLA_TRAVEL:
@@ -287,6 +289,11 @@ def go_to_commands(dimension: str, mod_id: str, terrain: str = "normal") -> list
     else:
         _l, _n, _t, spread, under, fallback = TERRAINS.get(terrain, TERRAINS["normal"])
     height = f"under {under} " if under else ""
+    if mc_version and versions.parse_mc_version(mc_version) < (1, 20, 2):
+        landing = fallback or (under - 20 if under else 100)
+        return [f"execute in {full} run tp @s 0 {landing} 0",
+                f"execute at @s[type=minecraft:player] run spreadplayers 0 0 0 {spread} {height}false @s",
+                "effect give @s[type=minecraft:player] minecraft:slow_falling 10 0 true"]
     commands = [f"execute in {full} run spreadplayers 0 0 0 {spread} {height}false @s"]
     if fallback:
         # Only players: a mob moved to another dimension is a new copy, so @s would name the old one.
