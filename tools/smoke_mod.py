@@ -274,9 +274,9 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "place feature smoke_mod:ruby_vein 0 -57 0": "Placed",
         "setblock 3 -50 0 smoke_mod:smoky_quartz_ore": "Changed the block",
         "setblock 4 -50 0 smoke_mod:sky_lamp": "Changed the block",
-        # Tin veins pick random heights from -16 to 96 in the chunk: give them stone to replace.
-        "fill 0 -16 0 15 96 15 minecraft:stone": "Successfully filled",
-        "place feature smoke_mod:tin_ore_generation 0 -57 0": "Placed",
+        # /place feature places the vein itself (no height range). Ore veins only go below the
+        # world-generation ground level, which is -60 in the flat test world.
+        "place feature smoke_mod:tin_ore_generation 0 -61 0": "Placed",
         "recipe give @a smoke_mod:tin_ingot_from_smelting": "",
         "loot spawn 0 -45 0 loot smoke_mod:chests/treasure": "Dropped",
         # Monsters vanish on Peaceful (the test server's default).
@@ -299,6 +299,9 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         "execute in smoke_mod:crystal_world run locate biome smoke_mod:crystal_meadow": "The nearest",
         "execute in smoke_mod:ember_world run locate biome smoke_mod:ember_grove": "The nearest",
         "execute in smoke_mod:dream_realm run locate biome smoke_mod:dream_realm_lands": "The nearest",
+        # Keep the landing area loaded, so the travellers are still there to find afterwards.
+        "execute in smoke_mod:crystal_world run forceload add -48 -48 48 48": "",
+        "execute in smoke_mod:ember_world run forceload add -48 -48 48 48": "",
         "summon minecraft:pig 0 -45 0 {Tags:[\"traveller\"],Invulnerable:1b,NoAI:1b,PersistenceRequired:1b}":
             "Summoned",
         "summon minecraft:pig 0 -45 0 {Tags:[\"nether_traveller\"],Invulnerable:1b,NoAI:1b,PersistenceRequired:1b}":
