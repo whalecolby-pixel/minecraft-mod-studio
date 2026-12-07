@@ -1,8 +1,10 @@
 package {{ package }};
 
+{% if packets %}
 import net.minecraft.server.level.ServerPlayer;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+{% endif %}
 
 // <protected-region id="imports">
 // </protected-region>

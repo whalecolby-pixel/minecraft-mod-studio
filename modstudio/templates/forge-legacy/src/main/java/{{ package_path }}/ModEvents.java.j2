@@ -1,0 +1,74 @@
+package {{ package }};
+
+{% import "_macros/events.j2" as ev with context %}
+{{ ev.common_imports() }}
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.event.level.BlockEvent;
+
+/**
+ * Event graphs from the studio. Generated: edit them in the studio's event designer,
+ * or put your own code in the protected region. Ore generation uses the biome
+ * modifier files in data/{{ mod_id }}/forge/biome_modifier.
+ */
+public final class ModEvents {
+    private ModEvents() {
+    }
+
+    public static void register() {
+{% for e in events %}
+        // Event: {{ e.display_name }}
+{% if e.trigger == "block_broken" %}
+        MinecraftForge.EVENT_BUS.addListener((BlockEvent.BreakEvent event) -> {
+            Player player = event.getPlayer();
+            Level level = player.level();
+            BlockPos pos = event.getPos();
+            if ({{ e.target_check("event.getState().getBlock()", mod_id) }} && player instanceof ServerPlayer serverPlayer) {
+{{ e.java_body("server", mod_id, package, 4) }}
+            }
+        });
+{% elif e.trigger == "block_used" %}
+        MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickBlock event) -> {
+            Player player = event.getEntity();
+            Level level = event.getLevel();
+            BlockPos pos = event.getPos();
+            if (event.getHand() == InteractionHand.MAIN_HAND && {{ e.target_check("level.getBlockState(pos).getBlock()", mod_id) }}) {
+{{ ev.split(e) }}            }
+        });
+{% elif e.trigger == "item_used" %}
+        MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickItem event) -> {
+            Player player = event.getEntity();
+            Level level = event.getLevel();
+            BlockPos pos = player.blockPosition();
+            if (event.getHand() == InteractionHand.MAIN_HAND && {{ e.target_check("event.getItemStack().getItem()", mod_id) }}) {
+{{ ev.split(e) }}            }
+        });
+{% elif e.trigger == "player_joined" %}
+        MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
+            Player player = event.getEntity();
+            Level level = player.level();
+            BlockPos pos = player.blockPosition();
+            if (player instanceof ServerPlayer serverPlayer) {
+{{ e.java_body("server", mod_id, package, 4) }}
+            }
+        });
+{% elif e.trigger == "entity_killed" %}
+        MinecraftForge.EVENT_BUS.addListener((LivingDeathEvent event) -> {
+            if (event.getSource().getEntity() instanceof ServerPlayer serverPlayer
+                    && {{ e.target_check("event.getEntity().getType()", mod_id) }}) {
+                Player player = serverPlayer;
+                Level level = event.getEntity().level();
+                BlockPos pos = event.getEntity().blockPosition();
+{{ e.java_body("server", mod_id, package, 4) }}
+            }
+        });
+{% endif %}
+{% endfor %}
+        // <protected-region id="register">
+        // </protected-region>
+    }
+
+{{ ev.run_helper() }}
+}

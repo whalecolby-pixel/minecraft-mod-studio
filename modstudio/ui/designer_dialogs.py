@@ -29,7 +29,7 @@ class _Base(QDialog):
         self.store = store
         self.original = original
         self.setWindowTitle(title)
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(640)
         self.layout_ = QVBoxLayout(self)
 
     def finish(self, note: str) -> None:

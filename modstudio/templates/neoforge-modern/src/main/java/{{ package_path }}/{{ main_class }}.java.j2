@@ -1,7 +1,9 @@
 package {{ package }};
 
 import net.neoforged.bus.api.IEventBus;
+{% if f.payloads %}
 import net.neoforged.fml.ModContainer;
+{% endif %}
 import net.neoforged.fml.common.Mod;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,11 +21,13 @@ public class {{ main_class }} {
     public static final String MOD_ID = "{{ mod_id }}";
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-    public {{ main_class }}(IEventBus modEventBus, ModContainer modContainer) {
+    public {{ main_class }}(IEventBus modEventBus{% if f.payloads %}, ModContainer modContainer{% endif %}) {
         LOGGER.info("{{ mod_name }} is loading");
         ModContent.register(modEventBus);
         ModEvents.register();
+{% if f.payloads %}
         ModNetwork.register(modEventBus);
+{% endif %}
         // <protected-region id="on-initialize">
         // </protected-region>
     }

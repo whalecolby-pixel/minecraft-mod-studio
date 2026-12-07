@@ -81,10 +81,10 @@ def test_recipes_modern_and_legacy():
                            result="ruby_block")
     assert shaped.validate() == []
     assert shaped.display_name == "Ruby Block Recipe"
-    modern = shaped.recipe_json("m", legacy=False)
+    modern = shaped.recipe_json("m", "string")
     assert modern["type"] == "minecraft:crafting_shaped"
     assert modern["key"] == {"R": "m:ruby"} and modern["result"] == {"id": "m:ruby_block", "count": 1}
-    assert shaped.recipe_json("m", legacy=True)["key"] == {"R": {"item": "m:ruby"}}
+    assert shaped.recipe_json("m", "object")["key"] == {"R": {"item": "m:ruby"}}
     tag = RecipeElement("sticks", "", recipe_type="shapeless", ingredients=["#minecraft:planks"],
                         result="minecraft:stick", count=8)
     assert tag.recipe_json("m", True)["ingredients"] == [{"tag": "minecraft:planks"}]

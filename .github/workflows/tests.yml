@@ -29,38 +29,96 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 
-  # Generates a sample mod with items and blocks for every template pack, builds it,
-  # starts the Minecraft test server and checks over RCON that the content is
-  # registered. Client 1 also starts (virtual display) and must join the server.
-  mod-pack:
-    name: pack (${{ matrix.loader }} ${{ matrix.mc }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  # The studio's own Java downloader on every operating system: fetch Java 21 from
+  # Adoptium into a fresh cache and run it.
+  java-download:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { mc: "26.1.2", loader: fabric, java: "25" }
-          - { mc: "26.1.2", loader: neoforge, java: "25" }
-          - { mc: "26.1.2", loader: forge, java: "25" }
-          - { mc: "26.1.2", loader: quilt, java: "25" }
-          - { mc: "26.1.1", loader: fabric, java: "25" }
-          - { mc: "1.21.1", loader: fabric, java: "21" }
-          - { mc: "1.21.1", loader: neoforge, java: "21" }
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-java@v4
+      - run: pip install -r requirements.txt
+      - run: python tools/check_java_download.py 21
+
+  # Imports mods the studio did not make (official example projects), checks that no
+  # file of theirs changed, builds them and runs the studio's test server run.
+  import-mod:
+    name: import (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: fabric example mod, url: "https://github.com/FabricMC/fabric-example-mod" }
+          - { name: neoforge 1.21.1 mdk, url: "https://github.com/NeoForgeMDKs/MDK-1.21.1-ModDevGradle" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          distribution: temurin
-          java-version: ${{ matrix.java }}
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - env:
+          MODSTUDIO_CACHE_DIR: ${{ runner.temp }}/studio-cache
+          MODSTUDIO_CONFIG_DIR: ${{ runner.temp }}/studio-config
+        run: python tools/smoke_import.py "${{ matrix.url }}" "$RUNNER_TEMP/imported"
+
+  # Generates a sample mod with items, blocks, recipes, events, screens, ores (and
+  # packets and mixins where the version supports them) for representative Minecraft
+  # versions of every era, builds it with Java downloaded by the studio itself, starts
+  # the Minecraft test server and checks over RCON that the content is registered.
+  # Client 1 also starts (virtual display) and should join the server.
+  mod-pack:
+    name: pack (${{ matrix.loader }} ${{ matrix.mc }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mc: "26.1.2", loader: fabric }
+          - { mc: "26.1.2", loader: neoforge }
+          - { mc: "26.1.2", loader: forge }
+          - { mc: "26.1.2", loader: quilt }
+          - { mc: "26.1.1", loader: fabric }
+          - { mc: "1.21.11", loader: fabric }
+          - { mc: "1.21.11", loader: neoforge }
+          - { mc: "1.21.10", loader: fabric }
+          - { mc: "1.21.10", loader: neoforge }
+          - { mc: "1.21.8", loader: fabric }
+          - { mc: "1.21.8", loader: neoforge }
+          - { mc: "1.21.5", loader: fabric }
+          - { mc: "1.21.5", loader: neoforge }
+          - { mc: "1.21.4", loader: fabric }
+          - { mc: "1.21.4", loader: neoforge }
+          - { mc: "1.21.3", loader: fabric }
+          - { mc: "1.21.3", loader: neoforge }
+          - { mc: "1.21.1", loader: fabric }
+          - { mc: "1.21.1", loader: neoforge }
+          - { mc: "1.20.6", loader: fabric }
+          - { mc: "1.20.6", loader: neoforge }
+          - { mc: "1.20.4", loader: fabric }
+          - { mc: "1.20.4", loader: neoforge }
+          - { mc: "1.20.1", loader: fabric }
+          - { mc: "1.20.1", loader: forge }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Virtual display for the client
         run: sudo apt-get update && sudo apt-get install -y xvfb mesa-utils libgl1-mesa-dri imagemagick
       - run: pip install -r requirements.txt
       - name: Build, run the server and check the content
-        run: python tools/smoke_mod.py "$RUNNER_TEMP/smoke" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }}
+        env:
+          MODSTUDIO_CACHE_DIR: ${{ runner.temp }}/studio-cache
+          MODSTUDIO_CONFIG_DIR: ${{ runner.temp }}/studio-config
+        run: python tools/smoke_mod.py "$RUNNER_TEMP/smoke" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --install-java
       # Software-rendered client on a virtual display: informative, not required
       # (GitHub runners have no GPU, so this can be slow or fail for reasons that
       # do not happen on a real machine).
@@ -68,7 +126,9 @@ jobs:
         continue-on-error: true
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
-        run: xvfb-run -a -s "-screen 0 1280x720x24" python tools/smoke_mod.py "$RUNNER_TEMP/smoke2" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --client
+          MODSTUDIO_CACHE_DIR: ${{ runner.temp }}/studio-cache
+          MODSTUDIO_CONFIG_DIR: ${{ runner.temp }}/studio-config
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python tools/smoke_mod.py "$RUNNER_TEMP/smoke2" --mc ${{ matrix.mc }} --loader ${{ matrix.loader }} --install-java --client
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,3 +1,4 @@
+{% if f.payloads %}
 package {{ package }};
 
 import net.minecraft.server.level.ServerPlayer;
@@ -6,7 +7,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
-{% if unobfuscated %}
+{% if f.client_packet_distributor %}
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 {% endif %}
 
@@ -40,7 +41,7 @@ public final class ModNetwork {
 
     /** Sends {{ p.display_name }} to the server (call on the client). */
     public static void send({{ p.class_name }} payload) {
-        {{ "ClientPacketDistributor" if unobfuscated else "PacketDistributor" }}.sendToServer(payload);
+        {{ "ClientPacketDistributor" if f.client_packet_distributor else "PacketDistributor" }}.sendToServer(payload);
     }
 {% else %}
 
@@ -54,3 +55,4 @@ public final class ModNetwork {
     // <protected-region id="members">
     // </protected-region>
 }
+{% endif %}

@@ -27,7 +27,7 @@ dependencies {
 
 neoForge {
     version = project.neo_version
-{% if not unobfuscated %}
+{% if lv.parchment is defined and lv.parchment %}
     parchment {
         mappingsVersion = '{{ lv.parchment }}'
         minecraftVersion = '{{ mc_version }}'

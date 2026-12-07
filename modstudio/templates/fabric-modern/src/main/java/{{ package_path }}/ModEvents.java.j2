@@ -4,9 +4,9 @@ package {{ package }};
 {{ ev.common_imports() }}
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.{{ "Identifier" if unobfuscated else "ResourceLocation" }};
+import net.minecraft.resources.{{ f.rl_class }};
 import net.minecraft.world.InteractionResult;
-{% if not unobfuscated %}
+{% if f.use_holder %}
 import net.minecraft.world.InteractionResultHolder;
 {% endif %}
 import net.minecraft.world.level.levelgen.GenerationStep;
@@ -47,7 +47,7 @@ public final class ModEvents {
             BlockPos pos = player.blockPosition();
             if (hand == InteractionHand.MAIN_HAND && {{ e.target_check("player.getItemInHand(hand).getItem()", mod_id) }}) {
 {{ ev.split(e) }}            }
-            return {{ "InteractionResult.PASS" if unobfuscated else "InteractionResultHolder.pass(player.getItemInHand(hand))" }};
+            return {{ "InteractionResultHolder.pass(player.getItemInHand(hand))" if f.use_holder else "InteractionResult.PASS" }};
         });
 {% elif e.trigger == "player_joined" %}
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
@@ -72,7 +72,7 @@ public final class ModEvents {
 {% for o in ores %}
         // Ore generation: {{ o.display_name }}
         BiomeModifications.addFeature(BiomeSelectors.{{ o.fabric_selector }}(), GenerationStep.Decoration.UNDERGROUND_ORES,
-                ResourceKey.create(Registries.PLACED_FEATURE, {{ "Identifier" if unobfuscated else "ResourceLocation" }}.fromNamespaceAndPath("{{ mod_id }}", "{{ o.name }}")));
+                ResourceKey.create(Registries.PLACED_FEATURE, {{ rl('"' ~ mod_id ~ '"', '"' ~ o.name ~ '"') }}));
 {% endfor %}
         // <protected-region id="register">
         // </protected-region>

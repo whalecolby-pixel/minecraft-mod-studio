@@ -54,7 +54,7 @@ class ElementDialog(QDialog):
         self._name_touched = element is not None
         label = "Item" if kind == "item" else "Block"
         self.setWindowTitle(f"Edit {label}: {element.display_name}" if element else f"New {label}")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(700)
         e = element or (ItemElement("", "") if kind == "item" else BlockElement("", ""))
 
         # ---- basics
@@ -71,7 +71,7 @@ class ElementDialog(QDialog):
 
         self.preview = QLabel()
         self.preview.setFixedSize(64, 64)
-        self.preview.setStyleSheet("border: 1px solid #555; background: #2b2b2b;")
+        self.preview.setStyleSheet("border: 1px solid #2e3250; border-radius: 10px; background: #0e0f17;")
         choose = QPushButton("Choose PNG…")
         choose.clicked.connect(self._choose_texture)
         self.texture_note = QLabel()
@@ -79,7 +79,7 @@ class ElementDialog(QDialog):
         tex_row = QHBoxLayout()
         tex_row.addWidget(self.preview)
         tex_col = QVBoxLayout()
-        tex_col.addWidget(choose)
+        tex_col.addWidget(choose, 0, Qt.AlignLeft)
         tex_col.addWidget(self.texture_note)
         tex_row.addLayout(tex_col, 1)
 

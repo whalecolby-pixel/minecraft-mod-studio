@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from modstudio.core import launcher  # noqa: E402
+from modstudio.core import jdk, launcher, version_resolver, versions  # noqa: E402
 import base64  # noqa: E402
 import json  # noqa: E402
 
@@ -31,16 +31,32 @@ from modstudio.core.designers import (  # noqa: E402
 from modstudio.core.elements import BlockElement, ItemElement, RecipeElement, placeholder_png  # noqa: E402
 from modstudio.core.rcon import RconClient  # noqa: E402
 from modstudio.core.settings import Settings  # noqa: E402
-from modstudio.core.workspace import Project, Workspace  # noqa: E402
+from modstudio.core.workspace import Project, Workspace, unsupported_kinds  # noqa: E402
 
 SERVER_TIMEOUT = 900
 CLIENT_TIMEOUT = 480
 
 
-def main(target: Path, mc: str, loader: str, client: bool) -> int:
+def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = False) -> int:
     settings = Settings(rcon_password="smoke-test")
+    errors = version_resolver.ensure_versions(mc, loader)
+    if errors:
+        print(f"[smoke] version lookup failed: {errors}")
+        return 1
+    print(f"[smoke] versions: {versions.get_loader_versions(mc, loader).values}", flush=True)
+    if install_java:
+        # The same download the studio does for users: Temurin from Adoptium.
+        def progress(done: int, total: int, label: str) -> None:
+            if not total or done == total:
+                print(f"[smoke] {label}", flush=True)
+
+        os.environ.pop("JAVA_HOME", None)  # use the downloaded Java, not the runner's
+        major, home = jdk.ensure_java(settings, mc, progress)
+        os.environ["JAVA_HOME"] = str(home)
+        print(f"[smoke] Java {major} from the studio's installer: {home}", flush=True)
     project = Project("smoke_mod", "Smoke Mod", "com.example.smoke", mc, loader)
     ws = Workspace.create(target, project, settings, accept_eula=True)
+    unsupported = unsupported_kinds(project)
     store = ws.element_store
     store.save(ItemElement("ruby", "Ruby", creative_tab="ingredients", rarity="rare", fire_resistant=True))
     store.save(ItemElement("ruby_dust", "Ruby Dust", stack_size=16))
@@ -93,11 +109,12 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
          "value": "spawnpoint"},
         {"type": "button", "x": 105, "y": 110, "w": 85, "h": 20, "text": "Close", "action": "close"}]))
     store.save(OreElement("ruby_vein", "", block="ruby_block", vein_size=12, veins_per_chunk=6, min_y=-64, max_y=0))
-    if loader != "forge":
+    if "packet" not in unsupported:
         store.save(PacketElement("ping", "", fields=[{"name": "amount", "type": "int"},
                                                      {"name": "where", "type": "blockpos"}]))
         store.save(PacketElement("pong", "", direction="to_client",
                                  fields=[{"name": "text", "type": "string"}, {"name": "ok", "type": "bool"}]))
+    if "mixin" not in unsupported:
         store.save(MixinElement("server_start", "", target_class="net.minecraft.server.dedicated.DedicatedServer",
                                 method="initServer", returns="boolean", log_message="[smoke] mixin applied"))
     ws.regenerate(settings)
@@ -134,12 +151,13 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
         proc.kill()
         return 1
 
+    count = "count:1" if versions.features(mc)["components"] else "Count:1b"
     checks = {
         "forceload add 0 0": "",
         "setblock 0 -50 0 smoke_mod:ruby_block": "Changed the block",
         "setblock 1 -50 0 smoke_mod:soft_dirt": "Changed the block",
-        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby",count:1}}': "Summoned",
-        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_dust",count:1}}': "Summoned",
+        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby",' + count + '}}': "Summoned",
+        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_dust",' + count + '}}': "Summoned",
         "setblock 2 -50 0 smoke_mod:ruby_lamp": "Changed the block",
         "loot spawn 0 -45 0 loot smoke_mod:blocks/ruby_block": "Dropped",
         "loot spawn 0 -45 0 mine 1 -50 0 minecraft:diamond_shovel": "Dropped",
@@ -159,7 +177,7 @@ def main(target: Path, mc: str, loader: str, client: bool) -> int:
     for line in problems:
         print(f"[smoke] data error: {line.rstrip()}", flush=True)
     failed += len(problems)
-    if loader != "forge" and not any("[smoke] mixin applied" in line for line in lines):
+    if "mixin" not in unsupported and not any("[smoke] mixin applied" in line for line in lines):
         print("[smoke] the mixin did not run", flush=True)
         failed += 1
     client_ok = True
@@ -209,5 +227,6 @@ if __name__ == "__main__":
     parser.add_argument("--mc", default="26.1.1")
     parser.add_argument("--loader", default="fabric")
     parser.add_argument("--client", action="store_true", help="also start Client 1 and check it joins")
+    parser.add_argument("--install-java", action="store_true", help="use the studio's Java downloader")
     args = parser.parse_args()
-    sys.exit(main(Path(args.target), args.mc, args.loader, args.client))
+    sys.exit(main(Path(args.target), args.mc, args.loader, args.client, args.install_java))

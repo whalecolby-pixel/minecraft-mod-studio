@@ -8,7 +8,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.{{ f.rl_class }};
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
@@ -69,9 +69,25 @@ public final class ModContent {
         // </protected-region>
     }
 
-    private static ResourceLocation id(String name) {
-        return ResourceLocation.fromNamespaceAndPath({{ main_class }}.MOD_ID, name);
+    private static {{ f.rl_class }} id(String name) {
+        return {{ rl(main_class ~ ".MOD_ID", "name") }};
     }
+{% if f.set_id %}
+
+    private static Item registerItem(String name, Item.Properties properties) {
+        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id(name));
+        return Registry.register(BuiltInRegistries.ITEM, key, new Item(properties.setId(key)));
+    }
+
+    private static Block registerBlock(String name, BlockBehaviour.Properties properties) {
+        ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, id(name));
+        Block block = Registry.register(BuiltInRegistries.BLOCK, blockKey, new Block(properties.setId(blockKey)));
+        ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, id(name));
+        Registry.register(BuiltInRegistries.ITEM, itemKey,
+                new BlockItem(block, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix()));
+        return block;
+    }
+{% else %}
 
     private static Item registerItem(String name, Item.Properties properties) {
         return Registry.register(BuiltInRegistries.ITEM, id(name), new Item(properties));
@@ -82,6 +98,7 @@ public final class ModContent {
         Registry.register(BuiltInRegistries.ITEM, id(name), new BlockItem(block, new Item.Properties()));
         return block;
     }
+{% endif %}
 
     // <protected-region id="content-members">
     // </protected-region>

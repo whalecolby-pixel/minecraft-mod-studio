@@ -14,6 +14,7 @@ from modstudio.core.elements import (
 )
 from modstudio.core.generator import RenderReport, pack_manifest, pack_name, render_element, render_pack
 from modstudio.core.settings import Settings
+from modstudio.core import versions as mcversions
 from modstudio.core.versions import get_loader_versions
 
 PROJECT_FILE = "modstudio.json"
@@ -36,9 +37,15 @@ class Project:
     description: str = ""
     loader_versions: dict = field(default_factory=dict)
     schema: int = 1
+    # Imported mods: the studio never rewrites their files (see importer.py).
+    imported: bool = False
+    run_style: str = ""
+    imported_main_class: str = ""
 
     @property
     def main_class(self) -> str:
+        if self.imported and self.imported_main_class:
+            return self.imported_main_class
         return "".join(part.capitalize() for part in self.mod_id.split("_")) + "Mod"
 
     @property
@@ -49,7 +56,7 @@ class Project:
         problems = []
         if not MODID_RE.match(self.mod_id):
             problems.append("Mod ID must be 2-64 characters: lowercase letters, digits and _, starting with a letter.")
-        if not re.match(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$", self.package):
+        if not self.imported and not re.match(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)+$", self.package):
             problems.append("Package must look like com.example.mymod (lowercase, at least two parts).")
         if not self.name.strip():
             problems.append("Display name is required.")
@@ -101,10 +108,22 @@ def template_context(project: Project, settings: Settings, elements: list[Elemen
         "lv": lv,
         "java_version": versions.java,
         "unobfuscated": versions.unobfuscated,
+        "f": mcversions.features(project.mc_version),
+        "dirs": mcversions.data_dirs(project.mc_version),
+        "rl": lambda namespace, path: mcversions.identifier_java(project.mc_version, namespace, path),
         "authors": project.authors,
         "description": project.description,
         "settings": settings,
     }
+
+
+def unsupported_kinds(project: "Project") -> set[str]:
+    """Element types this project's loader and Minecraft version cannot generate."""
+    pack = pack_name(project.loader, mcversions.is_unobfuscated(project.mc_version))
+    kinds = set(pack_manifest(pack).get("unsupported", []))
+    if not mcversions.features(project.mc_version)["payloads"]:
+        kinds.add("packet")
+    return kinds
 
 
 def check_pack_support(pack: str, elements: list[Element], project: Project) -> None:
@@ -114,7 +133,7 @@ def check_pack_support(pack: str, elements: list[Element], project: Project) -> 
     for element in elements:
         if element.type == "event":
             problems += [f"{element.name}.json: {p}" for p in element.validate(screens)]
-    unsupported = set(pack_manifest(pack).get("unsupported", []))
+    unsupported = set(pack_manifest(pack).get("unsupported", [])) | unsupported_kinds(project)
     kinds = sorted({e.kind_label for e in elements if e.type in unsupported})
     if kinds:
         problems.append(f"{', '.join(kinds)} elements are not supported for {project.loader} {project.mc_version} "
@@ -172,11 +191,40 @@ class Workspace:
             gradle_wrapper.install_wrapper(root, gradle_version, wrapper_jar)
         return workspace
 
+    @classmethod
+    def import_existing(cls, info, settings: Settings, accept_eula: bool = False) -> "Workspace":
+        """Turn a mod someone already made into a studio project, without changing its files."""
+        from modstudio.core import importer
+
+        project = Project(mod_id=info.mod_id, name=info.name or info.mod_id, package=info.package,
+                          mc_version=info.mc_version, loader=info.loader, version=info.version or "0.1.0",
+                          authors=list(info.authors), description=info.description, imported=True,
+                          run_style=info.run_style, imported_main_class=info.main_class)
+        problems = [p for p in project.validate()]
+        if info.missing:
+            problems.append("Could not work out the " + ", ".join(info.missing) + ".")
+        if problems:
+            raise ValueError("\n".join(problems))
+        root = Path(info.root)
+        workspace = cls(root, project)
+        workspace.save()
+        importer.write_support_files(root, project.run_style)
+        workspace.provision_run_dirs(settings, accept_eula)
+        if not (root / "gradle" / "wrapper" / "gradle-wrapper.properties").exists():
+            gradle_wrapper.install_wrapper(root, "9.4.0")
+        return workspace
+
     def regenerate(self, settings: Settings) -> RenderReport:
         """Re-render every template and every element. Protected regions in existing files are kept.
 
         Raises ElementError (before writing anything) if an element file is broken.
+        Imported mods only get the studio's own support files.
         """
+        if self.project.imported:
+            from modstudio.core import importer
+
+            importer.write_support_files(self.root, self.project.run_style)
+            return RenderReport()
         store = self.element_store
         elements = store.load_all()
         context = template_context(self.project, settings, elements)

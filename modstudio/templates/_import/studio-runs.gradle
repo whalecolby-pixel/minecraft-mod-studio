@@ -1,0 +1,95 @@
+// Written by Minecraft Mod Studio. The studio passes this file to Gradle with
+// --init-script, so your build files stay exactly as you wrote them.
+//
+// It adds three test runs: runStudioClient1 and runStudioClient2 (each with its
+// own username and folder: run/client1, run/client2) and runStudioServer
+// (run/server). The studio sets usernames, debug ports and auto-join with -P flags.
+
+allprojects { p ->
+    def prop = { String key, String fallback -> p.providers.gradleProperty(key).getOrElse(fallback) }
+    def studioDebug = prop('modstudio.debug', 'false') == 'true'
+    def studioJbr = prop('modstudio.jbr', 'false') == 'true'
+    def studioJoin = prop('modstudio.join', '')
+    def studioClientArgs = { String user ->
+        def args = ['--username', user]
+        if (studioJoin) {
+            args += ['--quickPlayMultiplayer', studioJoin]
+        }
+        return args
+    }
+    def studioVmArgs = { String port ->
+        def args = []
+        if (studioDebug) {
+            args << "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:${port}".toString()
+        }
+        if (studioJbr) {
+            args << '-XX:+AllowEnhancedClassRedefinition'
+        }
+        return args
+    }
+    def clients = [
+        [name: 'studioClient1', label: 'Studio Client 1', dir: 'run/client1',
+         user: prop('modstudio.client1.username', 'Player1'), port: prop('modstudio.client1.debugPort', '5005')],
+        [name: 'studioClient2', label: 'Studio Client 2', dir: 'run/client2',
+         user: prop('modstudio.client2.username', 'Player2'), port: prop('modstudio.client2.debugPort', '5006')],
+    ]
+    def serverPort = prop('modstudio.server.debugPort', '5007')
+
+    // Fabric Loom and Quilt Loom
+    def addLoomRuns = {
+        def runs = p.extensions.getByName('loom').runs
+        if (runs.findByName('studioServer') != null) {
+            return
+        }
+        clients.each { c ->
+            runs.create(c.name) { r ->
+                r.client()
+                r.configName = c.label
+                r.runDir = c.dir
+                r.programArgs(studioClientArgs(c.user))
+                r.vmArgs(studioVmArgs(c.port))
+            }
+        }
+        runs.create('studioServer') { r ->
+            r.server()
+            r.configName = 'Studio Server'
+            r.runDir = 'run/server'
+            r.programArg('--nogui')
+            r.vmArgs(studioVmArgs(serverPort))
+        }
+    }
+    // Checked after the build script has run, without withPlugin: watching Loom's plugin
+    // ids makes newer Loom miss its "net.fabricmc.fabric-loom" (no remapping) mode.
+    p.afterEvaluate {
+        if (p.state.failure == null && p.extensions.findByName('loom') != null) {
+            addLoomRuns()
+        }
+    }
+
+    // NeoForge ModDevGradle (and its Forge 1.17-1.20.1 flavour)
+    def addModDevRuns = { String extension ->
+        def ext = p.extensions.findByName(extension)
+        if (ext == null || ext.runs.findByName('studioServer') != null) {
+            return
+        }
+        def runs = ext.runs
+        clients.each { c ->
+            runs.create(c.name) { r ->
+                r.client()
+                r.ideName = c.label
+                r.gameDirectory.set(p.file(c.dir))
+                r.programArguments.addAll(studioClientArgs(c.user))
+                r.jvmArguments.addAll(studioVmArgs(c.port))
+            }
+        }
+        runs.create('studioServer') { r ->
+            r.server()
+            r.ideName = 'Studio Server'
+            r.gameDirectory.set(p.file('run/server'))
+            r.programArgument('--nogui')
+            r.jvmArguments.addAll(studioVmArgs(serverPort))
+        }
+    }
+    p.pluginManager.withPlugin('net.neoforged.moddev') { addModDevRuns('neoForge') }
+    p.pluginManager.withPlugin('net.neoforged.moddev.legacyforge') { addModDevRuns('legacyForge') }
+}

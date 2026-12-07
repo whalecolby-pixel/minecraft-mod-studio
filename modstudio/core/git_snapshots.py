@@ -27,9 +27,38 @@ class Checkpoint:
     is_working: bool
 
 
+def separate_git_dir(root: Path) -> Path:
+    """Where an imported mod's checkpoints live: the studio's cache, outside the mod's folder."""
+    import hashlib
+
+    from modstudio.core.paths import cache_dir
+
+    key = hashlib.sha1(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+    return cache_dir() / "checkpoints" / f"{root.name}-{key}"
+
+
 class Snapshots:
-    def __init__(self, root: Path):
+    """Checkpoints for a project.
+
+    ``separate=True`` (imported mods) keeps the studio's checkpoints in a Git folder of their own
+    in the studio's cache, so the mod's own Git repository and history are never touched.
+    """
+
+    def __init__(self, root: Path, separate: bool = False):
         self.root = root
+        if separate:
+            git_dir = separate_git_dir(root)
+            if not (git_dir / "HEAD").exists():
+                git_dir.mkdir(parents=True, exist_ok=True)
+                self.repo = Repo.init(git_dir, initial_branch="main")
+                with self.repo.config_writer() as config:
+                    config.set_value("core", "worktree", str(root.resolve()))
+                    config.set_value("core", "bare", "false")
+                exclude = git_dir / "info" / "exclude"
+                exclude.parent.mkdir(parents=True, exist_ok=True)
+                exclude.write_text("/.git/\n/.modstudio/\n/run/\n/build/\n/.gradle/\n", encoding="utf-8")
+            self.repo = Repo(git_dir)
+            return
         try:
             self.repo = Repo(root)
         except InvalidGitRepositoryError:
