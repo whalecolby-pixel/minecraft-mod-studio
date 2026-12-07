@@ -16,6 +16,7 @@ class ConsoleTabs(QTabWidget):
         self._consoles: dict[str, QPlainTextEdit] = {}
         for key, instance in INSTANCES.items():
             console = QPlainTextEdit()
+            console.setObjectName("console")
             console.setReadOnly(True)
             console.setMaximumBlockCount(MAX_LINES)
             console.setLineWrapMode(QPlainTextEdit.NoWrap)

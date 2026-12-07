@@ -169,6 +169,18 @@ class ActionCard(Card):
             words.addStretch(1)
         layout.addLayout(words, 1)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        if compact:
+            self.setMinimumHeight(88)
+        self.body = body
+
+    def set_unavailable(self, reason: str) -> None:
+        """Greyed out, with the reason as its sentence."""
+        self.clickable = False
+        self.setCursor(Qt.ForbiddenCursor)
+        self.setToolTip(reason)
+        self.body.setText(reason)
+        self.setStyleSheet(f"QFrame#card {{ background: {theme.mix(theme.SURFACE, theme.BG, 0.6)};"
+                           f" border: 1px dashed {theme.BORDER}; }} QLabel {{ color: {theme.FAINT}; }}")
 
 
 # ============================================================ status pill

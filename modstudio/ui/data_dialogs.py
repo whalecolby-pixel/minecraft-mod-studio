@@ -44,7 +44,7 @@ class RecipeDialog(QDialog):
         self.store = store
         self.original = recipe
         self.setWindowTitle(f"Edit Recipe: {recipe.name}" if recipe else "New Recipe")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(680)
         r = recipe or RecipeElement("", "")
         completer = QCompleter(sorted(set(mod_items)) + VANILLA_ITEMS, self)
         completer.setCaseSensitivity(Qt.CaseInsensitive)
@@ -209,7 +209,7 @@ class SoundDialog(QDialog):
         self.original = sound
         self.source: Path | None = None
         self.setWindowTitle(f"Edit Sound: {sound.name}" if sound else "New Sound")
-        self.setMinimumWidth(480)
+        self.setMinimumWidth(600)
         s = sound or SoundElement("", "")
         self.name = QLineEdit(s.name)
         self.name.setPlaceholderText("magic_chime")

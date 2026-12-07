@@ -121,8 +121,8 @@ QPushButton#ghost:hover {{ background: {SURFACE_2}; color: {TEXT}; }}
 QPushButton#link {{ background: transparent; border: none; color: {ACCENT_2}; padding: 2px 4px; }}
 QPushButton#link:hover {{ color: {mix(ACCENT_2, '#ffffff', 0.3)}; }}
 QPushButton#chip {{
-    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 15px;
-    padding: 5px 14px; font-weight: 600; color: {MUTED};
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px;
+    padding: 4px 14px; font-weight: 600; color: {MUTED}; min-height: 18px;
 }}
 QPushButton#chip:hover {{ color: {TEXT}; border-color: {mix(BORDER, ACCENT, 0.5)}; }}
 QPushButton#chip:checked {{ background: {alpha(ACCENT, 0.16)}; border-color: {ACCENT}; color: {ACCENT}; }}
@@ -142,11 +142,7 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTe
 }}
 QLineEdit:disabled, QComboBox:disabled {{ color: {FAINT}; }}
 QComboBox::drop-down {{ border: none; width: 26px; }}
-QComboBox::down-arrow {{
-    width: 0; height: 0;
-    border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid {MUTED};
-    margin-right: 10px;
-}}
+QComboBox::down-arrow {{ image: url("{{arrow_down}}"); width: 12px; height: 12px; margin-right: 10px; }}
 QComboBox QAbstractItemView {{
     background: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px;
     selection-background-color: {SURFACE_3};
@@ -154,14 +150,8 @@ QComboBox QAbstractItemView {{
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
     width: 18px; border: none; background: transparent;
 }}
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
-    width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-bottom: 5px solid {MUTED};
-}}
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
-    width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid {MUTED};
-}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{{arrow_up}}"); width: 10px; height: 10px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{{arrow_down}}"); width: 10px; height: 10px; }}
 QCheckBox, QRadioButton {{ spacing: 9px; background: transparent; }}
 QCheckBox::indicator, QRadioButton::indicator {{
     width: 18px; height: 18px; border-radius: 6px; border: 1px solid {BORDER}; background: {SURFACE_2};
@@ -258,4 +248,23 @@ def apply(app: QApplication) -> None:
     palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(FAINT))
     palette.setColor(QPalette.Disabled, QPalette.WindowText, QColor(FAINT))
     app.setPalette(palette)
-    app.setStyleSheet(STYLE_SHEET)
+    app.setStyleSheet(_with_arrows(STYLE_SHEET))
+
+
+def _with_arrows(sheet: str) -> str:
+    """Style sheets can only show arrows from image files: draw two chevrons into the cache once."""
+    from modstudio.core.paths import cache_dir
+    from modstudio.ui import icons
+
+    folder = cache_dir() / "ui"
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for key, name, angle in (("arrow_down", "next", 90), ("arrow_up", "next", -90)):
+        path = folder / f"{key}.png"
+        if not path.exists():
+            from PySide6.QtGui import QTransform
+
+            image = icons.pixmap(name, MUTED, 24, 2.4, 1.0).toImage().transformed(QTransform().rotate(angle))
+            image.save(str(path))
+        paths[key] = path.as_posix()
+    return sheet.replace("{arrow_down}", paths["arrow_down"]).replace("{arrow_up}", paths["arrow_up"])

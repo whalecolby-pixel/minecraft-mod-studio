@@ -1,136 +1,81 @@
-"""Main window: project panel, launch bar, dev command bar, consoles, and Git checkpoint bar."""
+"""Main window: a navigation rail on the left and four pages (Home, My Mod, Test, Share).
+
+The window owns the open project and everything that runs: builds, the two test clients, the
+test server, hot reload and hot swap, server commands and save points (Git checkpoints).
+"""
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter, QToolBar, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QHBoxLayout, QInputDialog, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QWidget,
 )
 
 from modstudio import __version__
-from modstudio.core import bbmodel, gradle_wrapper, jdk, jdwp, launcher
+from modstudio.core import bbmodel, gradle_wrapper, importer, jdk, jdwp, launcher
+from modstudio.core.elements import Element, ElementError
 from modstudio.core.git_snapshots import Snapshots
-from modstudio.core.elements import CREATIVE_TABS, Element, ElementError
 from modstudio.core.launcher import CLIENT1, CLIENT2, GAME_INSTANCES, INSTANCES, SERVER
+from modstudio.core.loadout import Loadout
 from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
-from modstudio.core.versions import LOADER_LABELS, get_loader_versions
-from modstudio.core.workspace import PROJECT_FILE, Workspace
-from modstudio.core.loadout import Loadout
+from modstudio.core.versions import gradle_java, required_java
+from modstudio.core.workspace import PROJECT_FILE, Workspace, unsupported_kinds
+from modstudio.ui import theme, widgets
+from modstudio.ui.add_dialog import AddDialog
 from modstudio.ui.ai_dialogs import ConnectAiDialog, CrashDialog
-from modstudio.ui.console_tabs import ConsoleTabs
-from modstudio.ui.mods_dialog import ModsDialog
 from modstudio.ui.data_dialogs import RecipeDialog, SoundDialog
 from modstudio.ui.designer_dialogs import MixinDialog, OreDialog, PacketDialog
-from modstudio.ui.event_editor import EventEditor
-from modstudio.ui.screen_designer import ScreenDesigner
 from modstudio.ui.element_dialog import ElementDialog
+from modstudio.ui.event_editor import EventEditor
+from modstudio.ui.import_dialog import ImportDialog
+from modstudio.ui.java_setup import ensure_java
+from modstudio.ui.mods_dialog import ModsDialog
 from modstudio.ui.new_project_dialog import NewProjectDialog
+from modstudio.ui.pages import KINDS, ContentPage, HomePage, PlayPage, SharePage
 from modstudio.ui.process_manager import ProcessManager
 from modstudio.ui.release_dialog import ReleaseDialog
+from modstudio.ui.screen_designer import ScreenDesigner
 from modstudio.ui.settings_dialog import SettingsDialog
+from modstudio.ui.widgets import AnimatedStack, NavRail, Toast
 
 QUICK_COMMANDS = [
-    ("Day + lock", ["time set day", "gamerule doDaylightCycle false", "weather clear", "gamerule doWeatherCycle false"]),
+    ("Daytime", ["time set day", "gamerule doDaylightCycle false", "weather clear", "gamerule doWeatherCycle false"]),
     ("Creative", ["gamemode creative @a"]),
     ("Survival", ["gamemode survival @a"]),
-    ("/reload", ["reload"]),
+    ("Reload data", ["reload"]),
 ]
+HOME, CONTENT, PLAY, SHARE = range(4)
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"Minecraft Mod Studio {__version__}")
-        self.resize(1280, 820)
+        self.resize(1320, 860)
+        self.setMinimumSize(1080, 700)
         self.settings = Settings.load()
         self.workspace: Workspace | None = None
         self.snapshots: Snapshots | None = None
         self.processes = ProcessManager(self)
         self._after_build: Callable[[int], None] | None = None
         self._pair_pending = False
+        self._play_pending = False
         self._last_swap = 0.0
         self._jbr_cache: dict[str, bool] = {}
+        self._built_once = False
 
-        self.consoles = ConsoleTabs()
+        self._build_ui()
         self.processes.output.connect(self._on_output)
-        self.processes.started.connect(lambda key: self._set_running(key, True))
+        self.processes.started.connect(lambda key: self._set_running(key, "starting" if key != "build" else "running"))
         self.processes.finished.connect(self._on_finished)
 
-        self._build_toolbar()
-        self._build_layout()
-        self._update_enabled()
-        self._first_run_jdk_check()
-        if self.settings.recent_projects:
-            recent = Path(self.settings.recent_projects[0])
-            if (recent / PROJECT_FILE).exists():
-                self.open_workspace(recent)
-
-    # ================================================================= layout
-    def _build_toolbar(self) -> None:
-        bar = QToolBar("Main")
-        bar.setMovable(False)
-        self.addToolBar(bar)
-
-        def action(text: str, slot, shortcut: str | None = None) -> QAction:
-            act = QAction(text, self)
-            act.triggered.connect(slot)
-            if shortcut:
-                act.setShortcut(QKeySequence(shortcut))
-            bar.addAction(act)
-            return act
-
-        action("New Project", self.new_project, "Ctrl+N")
-        action("Open Project", self.open_project_dialog, "Ctrl+O")
-        self.act_regenerate = action("Regenerate Files", self.regenerate)
-        self.act_folder = action("Open Folder", self.open_folder)
-        bar.addSeparator()
-        self.act_mods = action("Mods", self.open_mods)
-        self.act_ai = action("Connect AI", self.open_connect_ai)
-        self.act_release = action("Release", self.open_release)
-        bar.addSeparator()
-        action("Settings", self.open_settings, "Ctrl+,")
-
-    def _build_layout(self) -> None:
-        # Left: project info and checkpoint history
-        self.project_label = QLabel("No project open.\nUse New Project or Open Project.")
-        self.project_label.setWordWrap(True)
-        self.project_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.history = QListWidget()
-
-        # Elements: the mod's items and blocks
-        self.elements_list = QListWidget()
-        self.elements_list.itemDoubleClicked.connect(lambda _item: self.edit_element())
-        self.elements_list.currentItemChanged.connect(lambda *_: self._update_enabled())
-        self.btn_add_item = self._button("+ Item", lambda: self.add_element("item"))
-        self.btn_add_block = self._button("+ Block", lambda: self.add_element("block"))
-        self.btn_add_more = QPushButton("+ More")
-        more = QMenu(self.btn_add_more)
-        for kind, label in (("recipe", "Recipe"), ("sound", "Sound"), ("ore", "Ore generation"), (None, None),
-                            ("event", "Event (when… then…)"), ("screen", "Screen"), (None, None),
-                            ("packet", "Packet (networking)"), ("mixin", "Mixin (change Minecraft code)")):
-            if kind is None:
-                more.addSeparator()
-                continue
-            more.addAction(label, lambda k=kind: self.add_element(k))
-        self.btn_add_more.setMenu(more)
-        self.btn_edit_element = self._button("Edit", self.edit_element)
-        self.btn_delete_element = self._button("Delete", self.delete_element)
-        self.btn_give = self._button("Try in Game", self.give_element)
-        self.btn_give.setToolTip("Gives a stack (or unlocks the recipe, or plays the sound) for everyone on the "
-                                 "test server. Needs the server running.")
-        element_buttons = QHBoxLayout()
-        for widget in (self.btn_add_item, self.btn_add_block, self.btn_add_more):
-            element_buttons.addWidget(widget)
-        element_buttons2 = QHBoxLayout()
-        for widget in (self.btn_edit_element, self.btn_delete_element, self.btn_give):
-            element_buttons2.addWidget(widget)
         # Re-imports Blockbench models when they are saved.
         self.model_watcher = QFileSystemWatcher(self)
         self.model_watcher.fileChanged.connect(self._model_file_changed)
@@ -140,146 +85,228 @@ class MainWindow(QMainWindow):
         self._model_timer.setInterval(600)
         self._model_timer.timeout.connect(self._reimport_models)
 
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.addWidget(QLabel("<b>Project</b>"))
-        left_layout.addWidget(self.project_label)
-        left_layout.addWidget(QLabel("<b>Mod content</b>"))
-        left_layout.addWidget(self.elements_list, 2)
-        left_layout.addLayout(element_buttons)
-        left_layout.addLayout(element_buttons2)
-        left_layout.addWidget(QLabel("<b>Checkpoints</b>"))
-        left_layout.addWidget(self.history, 1)
+        self._refresh_home()
+        self._update_enabled()
+        if self.settings.recent_projects:
+            recent = Path(self.settings.recent_projects[0])
+            if (recent / PROJECT_FILE).exists():
+                self.open_workspace(recent, go_to=None)
 
-        # Launch bar
-        self.btn_build = self._button("Build", lambda: self.run_build(["build"]), primary=True)
-        self.btn_client1 = self._button("Launch Client 1", lambda: self.launch(CLIENT1))
-        self.btn_client2 = self._button("Launch Client 2", lambda: self.launch(CLIENT2))
-        self.btn_server = self._button("Launch Server", lambda: self.launch(SERVER))
-        self.btn_pair = self._button("Multiplayer Test Pair", self.launch_pair)
-        self.btn_stop = self._button("Stop All", self.processes.stop_all)
-        self.btn_reload = self._button("Hot-Reload Assets && Data", self.hot_reload_assets)
-        self.btn_swap = self._button("Hot-Swap Java", self.hot_swap)
-        self.btn_crash = self._button("Explain Crash", self.explain_crash)
-        launch_row = QHBoxLayout()
-        for widget in (self.btn_build, self.btn_client1, self.btn_client2, self.btn_server, self.btn_pair,
-                       self.btn_stop, self.btn_reload, self.btn_swap, self.btn_crash):
-            launch_row.addWidget(widget)
-        launch_row.addStretch(1)
+    # ===================================================================== UI
+    def _build_ui(self) -> None:
+        self.rail = NavRail()
+        self.nav_home = self.rail.add("home", "Home")
+        self.nav_content = self.rail.add("cube", "My Mod")
+        self.nav_play = self.rail.add("play", "Test")
+        self.nav_share = self.rail.add("rocket", "Share")
+        self.nav_settings = self.rail.add("gear", "Settings", bottom=True)
+        self.nav_help = self.rail.add("help", "Help", bottom=True)
+        self.rail.changed.connect(self._nav_changed)
 
-        # Dev command bar (RCON to the local server)
-        self.command_input = QLineEdit()
-        self.command_input.setPlaceholderText("Server command, e.g. give Player1 minecraft:diamond 64  (needs the server running)")
+        self.home = HomePage()
+        self.home.new_project.connect(self.new_project)
+        self.home.open_project.connect(self.open_project_dialog)
+        self.home.import_project.connect(self.import_project)
+        self.home.open_recent.connect(lambda path: self.open_workspace(Path(path)))
+
+        self.content = ContentPage()
+        self.content.add_clicked.connect(self.add_dialog)
+        self.content.empty_button.clicked.connect(self._empty_clicked)
+        self.elements_list = self.content.elements_list
+        self.elements_list.itemDoubleClicked.connect(lambda _item: self.edit_element())
+        self.elements_list.currentItemChanged.connect(lambda *_: self._update_enabled())
+        self.elements_list.customContextMenuRequested.connect(self._element_menu)
+        self.btn_give = self.content.btn_give
+        self.btn_edit_element = self.content.btn_edit_element
+        self.btn_delete_element = self.content.btn_delete_element
+        self.btn_add = self.content.btn_add
+        self.btn_give.clicked.connect(self.give_element)
+        self.btn_edit_element.clicked.connect(self.edit_element)
+        self.btn_delete_element.clicked.connect(self.delete_element)
+        self.project_label = self.content.title
+        more = QMenu(self)
+        more.addAction("Open the mod's folder", self.open_folder)
+        more.addAction("Rebuild project files", lambda: self.regenerate(quiet=False))
+        more.addSeparator()
+        more.addAction("Connect an AI helper…", self.open_connect_ai)
+        self.content.btn_more.setMenu(more)
+
+        self.play = PlayPage()
+        self.consoles = self.play.consoles
+        self.btn_build = self.play.card_build.start
+        self.btn_client1 = self.play.card_client1.start
+        self.btn_client2 = self.play.card_client2.start
+        self.btn_server = self.play.card_server.start
+        self.btn_play = self.play.btn_play
+        self.btn_pair = self.play.btn_pair
+        self.btn_stop = self.play.btn_stop
+        self.btn_reload = self.play.btn_reload
+        self.btn_swap = self.play.btn_swap
+        self.btn_crash = self.play.btn_crash
+        self.btn_checkpoint = self.play.btn_checkpoint
+        self.btn_mark = self.play.btn_mark
+        self.btn_revert = self.play.btn_revert
+        self.btn_revert_working = self.play.btn_revert_working
+        self.command_input = self.play.command_input
+        self.history = self.play.history
+        self.btn_build.clicked.connect(lambda: self.run_build(["build"]))
+        self.btn_client1.clicked.connect(lambda: self._toggle(CLIENT1))
+        self.btn_client2.clicked.connect(lambda: self._toggle(CLIENT2))
+        self.btn_server.clicked.connect(lambda: self._toggle(SERVER))
+        self.btn_play.clicked.connect(self.play_now)
+        self.btn_pair.clicked.connect(self.launch_pair)
+        self.btn_stop.clicked.connect(self.processes.stop_all)
+        self.btn_reload.clicked.connect(self.hot_reload_assets)
+        self.btn_swap.clicked.connect(self.hot_swap)
+        self.btn_crash.clicked.connect(self.explain_crash)
+        self.btn_checkpoint.clicked.connect(self.save_checkpoint)
+        self.btn_mark.clicked.connect(self.mark_working)
+        self.btn_revert.clicked.connect(self.revert_checkpoint)
+        self.btn_revert_working.clicked.connect(self.revert_working)
         self.command_input.returnPressed.connect(self._send_typed_command)
-        dev_row = QHBoxLayout()
-        dev_row.addWidget(QLabel("Dev command:"))
-        dev_row.addWidget(self.command_input, 1)
-        for label, commands in QUICK_COMMANDS:
-            dev_row.addWidget(self._button(label, lambda _=False, c=commands: self.send_commands(c)))
+        for text, commands in QUICK_COMMANDS:
+            self.play.add_quick(text, lambda c=commands: self.send_commands(c))
+        self.play.finish_quick()
 
-        # Git bar
-        self.btn_checkpoint = self._button("Save Checkpoint", self.save_checkpoint)
-        self.btn_mark = self._button("Mark Working Build", self.mark_working)
-        self.btn_revert = self._button("Revert to Last Checkpoint", self.revert_checkpoint)
-        self.btn_revert_working = self._button("Revert to Last Working Build", self.revert_working)
-        git_row = QHBoxLayout()
-        git_row.addWidget(QLabel("Git:"))
-        for widget in (self.btn_checkpoint, self.btn_mark, self.btn_revert, self.btn_revert_working):
-            git_row.addWidget(widget)
-        git_row.addStretch(1)
+        self.share = SharePage()
+        self.share.release.connect(self.open_release)
+        self.share.open_releases.connect(self.open_releases_folder)
+        self.share.mods.connect(self.open_mods)
+        self.share.ai.connect(self.open_connect_ai)
 
-        center = QWidget()
-        center_layout = QVBoxLayout(center)
-        center_layout.addLayout(launch_row)
-        center_layout.addLayout(dev_row)
-        center_layout.addWidget(self.consoles, 1)
-        center_layout.addLayout(git_row)
+        self.pages = AnimatedStack()
+        for page in (self.home, self.content, self.play, self.share):
+            self.pages.addWidget(page)
 
-        splitter = QSplitter()
-        splitter.addWidget(left)
-        splitter.addWidget(center)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([300, 980])
-        self.setCentralWidget(splitter)
+        central = QWidget()
+        layout = QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.rail)
+        layout.addWidget(self.pages, 1)
+        self.setCentralWidget(central)
+        self.rail.select(HOME, animate=False)
 
-    def _button(self, text: str, slot, primary: bool = False) -> QPushButton:
-        button = QPushButton(text)
-        if primary:
-            button.setObjectName("primary")
-        button.clicked.connect(slot)
-        return button
+        for keys, slot in (("Ctrl+N", self.new_project), ("Ctrl+O", self.open_project_dialog),
+                           ("Ctrl+,", self.open_settings), ("F5", self.play_now),
+                           ("Ctrl+1", lambda: self.go(HOME)), ("Ctrl+2", lambda: self.go(CONTENT)),
+                           ("Ctrl+3", lambda: self.go(PLAY)), ("Ctrl+4", lambda: self.go(SHARE))):
+            QShortcut(QKeySequence(keys), self, activated=slot)
+
+    def go(self, page: int) -> None:
+        if page != HOME and not self.workspace:
+            return
+        self.rail.select(page)
+        self.pages.slide_to(page)
+
+    def _nav_changed(self, index: int) -> None:
+        if index <= SHARE:
+            self.pages.slide_to(index)
+            return
+        # Settings and Help open windows: keep the current page highlighted.
+        self.rail.select(self.pages.currentIndex(), animate=False)
+        if self.rail.buttons[index] is self.nav_settings:
+            self.open_settings()
+        else:
+            self.show_help()
+
+    def toast(self, text: str, kind: str = "info", ms: int = 3200) -> None:
+        if self.isVisible():
+            Toast.show_message(self.centralWidget(), text, kind, ms)
 
     def _update_enabled(self) -> None:
         has = self.workspace is not None
+        for nav in (self.nav_content, self.nav_play, self.nav_share):
+            nav.setEnabled(has)
+        imported = bool(has and self.workspace.project.imported)
         for widget in (self.btn_build, self.btn_client1, self.btn_client2, self.btn_server, self.btn_pair,
-                       self.btn_reload, self.btn_swap, self.btn_checkpoint, self.btn_mark, self.btn_revert,
-                       self.btn_revert_working, self.command_input, self.act_regenerate, self.act_folder,
-                       self.btn_add_item, self.btn_add_block, self.btn_add_more, self.act_mods, self.act_ai, self.act_release, self.btn_crash):
+                       self.btn_play, self.btn_reload, self.btn_swap, self.btn_checkpoint, self.btn_mark,
+                       self.btn_revert, self.btn_revert_working, self.command_input, self.btn_crash):
             widget.setEnabled(has)
+        self.btn_add.setEnabled(has and not imported)
+        if has and not importer.supports(self.workspace.root, "runClient2"):
+            self.btn_client2.setEnabled(False)
+            self.btn_pair.setEnabled(False)
+            self.btn_client2.setToolTip("This imported mod's build has no second player run.")
         selected = has and self.elements_list.currentItem() is not None
         for widget in (self.btn_edit_element, self.btn_delete_element):
             widget.setEnabled(selected)
         element = self._selected_element() if selected else None
         self.btn_give.setEnabled(bool(element) and element.type in ("item", "block", "recipe", "sound", "ore"))
+        if element:
+            name = element.display_name or element.name
+            self.content.selection_label.setText(f"{name}  ·  {KINDS.get(element.type, ('', element.type))[1]}")
+        else:
+            self.content.selection_label.setText("Double-click something to edit it." if has else "")
 
     # =============================================================== projects
+    def _refresh_home(self) -> None:
+        entries = []
+        for path in self.settings.recent_projects[:9]:
+            data = None
+            try:
+                data = json.loads((Path(path) / PROJECT_FILE).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = None
+            entries.append((path, data))
+        self.home.set_recent(entries)
+
     def new_project(self) -> None:
         dialog = NewProjectDialog(self.settings, self)
-        if dialog.exec() != NewProjectDialog.Accepted:
+        if dialog.exec() != QDialog.Accepted or not dialog.created_root:
             return
-        target = dialog.target_dir()
-        try:
-            workspace = Workspace.create(target, dialog.project(), self.settings,
-                                         accept_eula=dialog.accept_eula(), install_wrapper=False)
-        except Exception as exc:  # noqa: BLE001 - show any creation failure
-            QMessageBox.critical(self, "Could not create project", str(exc))
-            return
-        self._install_wrapper(workspace)
-        Snapshots(target).save_checkpoint("Project created by Mod Studio")
-        self.open_workspace(target)
-        self.consoles.append("build", f"[studio] Created {workspace.project.name} in {target}\n"
-                                      "[studio] Press Build to download Minecraft and compile (the first build takes a few minutes).\n")
+        Snapshots(dialog.created_root).save_checkpoint("Project created by Mod Studio")
+        self.open_workspace(dialog.created_root)
+        self.toast(f"{self.workspace.project.name} is ready. Add your first item!", "success")
 
-    def _install_wrapper(self, workspace: Workspace) -> None:
-        gradle = get_loader_versions(workspace.project.mc_version, workspace.project.loader).gradle
-        self.setCursor(Qt.WaitCursor)
-        try:
-            gradle_wrapper.install_wrapper(workspace.root, gradle)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "Gradle wrapper", f"Could not download the Gradle {gradle} wrapper:\n{exc}\n\n"
-                                "Use Regenerate Files when you are back online.")
-        finally:
-            self.unsetCursor()
+    def import_project(self) -> None:
+        dialog = ImportDialog(self.settings, self)
+        if dialog.exec() != QDialog.Accepted or not dialog.imported_root:
+            return
+        self.open_workspace(dialog.imported_root, go_to=PLAY)
+        self.toast("Imported. Your files were not changed. Press Play to test it!", "success", 4500)
 
     def open_project_dialog(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Open a Mod Studio project", self.settings.default_workspace_root)
-        if folder:
-            if not (Path(folder) / PROJECT_FILE).exists():
-                QMessageBox.warning(self, "Not a Mod Studio project", f"No {PROJECT_FILE} in {folder}")
-                return
-            self.open_workspace(Path(folder))
+        if not folder:
+            return
+        if not (Path(folder) / PROJECT_FILE).exists():
+            answer = QMessageBox.question(
+                self, "Not a Mod Studio project yet",
+                f"{folder} is not a Mod Studio project. Do you want to import it as an existing mod?")
+            if answer == QMessageBox.Yes:
+                dialog = ImportDialog(self.settings, self, folder)
+                if dialog.exec() == QDialog.Accepted and dialog.imported_root:
+                    self.open_workspace(dialog.imported_root, go_to=PLAY)
+            return
+        self.open_workspace(Path(folder))
 
-    def open_workspace(self, root: Path) -> None:
+    def open_workspace(self, root: Path, go_to: int | None = CONTENT) -> None:
+        if self.processes.running_keys():
+            if not self._confirm("Switch project", "Stop the running game and open another project?"):
+                return
+            self.processes.stop_all()
         try:
             self.workspace = Workspace.open(root)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Could not open project", str(exc))
             return
-        self.snapshots = Snapshots(root)
+        p = self.workspace.project
+        self.snapshots = Snapshots(root, separate=p.imported)
         self.processes.log_dir = root / ".modstudio" / "logs"
         self.settings.add_recent(root)
         self.settings.save()
-        p = self.workspace.project
-        java = get_loader_versions(p.mc_version, p.loader).java
-        self.project_label.setText(
-            f"<b>{p.name}</b><br>id: {p.mod_id}<br>package: {p.package}<br>"
-            f"Minecraft {p.mc_version} · {LOADER_LABELS.get(p.loader, p.loader)} · Java {java}<br>"
-            f"version {p.version}<br><small>{root}</small>"
-        )
+        self._built_once = (root / "build").is_dir()
+        self.content.set_project(p, required_java(p.mc_version))
         self.setWindowTitle(f"{p.name} · Minecraft Mod Studio {__version__}")
+        if p.imported:
+            importer.write_support_files(root, p.run_style)  # older imports, moved folders
         self._refresh_history()
         self._refresh_elements()
+        self._refresh_home()
         self._update_enabled()
+        if go_to is not None:
+            self.go(go_to)
 
     def regenerate(self, quiet: bool = False) -> bool:
         if not self.workspace:
@@ -287,14 +314,29 @@ class MainWindow(QMainWindow):
         try:
             report = self.workspace.regenerate(self.settings)
         except ElementError as exc:
-            QMessageBox.warning(self, "Cannot generate files", f"Nothing was regenerated.\n\n{exc}")
+            QMessageBox.warning(self, "Cannot update the mod's files", f"Nothing was changed.\n\n{exc}")
             return False
         if not (self.workspace.root / "gradle" / "wrapper" / "gradle-wrapper.jar").exists():
             self._install_wrapper(self.workspace)
         if not quiet:
-            self.consoles.append("build", f"[studio] Regenerated {len(report.written)} file(s); "
-                                          f"{len(report.unchanged)} unchanged. Protected regions were kept.\n")
+            self.toast(f"Project files rebuilt ({len(report.written)} updated). Your own code was kept.", "success")
         return True
+
+    def _install_wrapper(self, workspace: Workspace) -> None:
+        from modstudio.core.versions import get_loader_versions
+
+        try:
+            gradle = get_loader_versions(workspace.project.mc_version, workspace.project.loader).gradle
+        except KeyError:
+            gradle = "9.4.0"
+        self.setCursor(Qt.WaitCursor)
+        try:
+            gradle_wrapper.install_wrapper(workspace.root, gradle)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Gradle", f"Could not set up Gradle {gradle}:\n{exc}\n\n"
+                                "Use Rebuild project files when you are back online.")
+        finally:
+            self.unsetCursor()
 
     def open_mods(self) -> None:
         if self.workspace:
@@ -303,6 +345,12 @@ class MainWindow(QMainWindow):
     def open_release(self) -> None:
         if self.workspace and self.regenerate(quiet=True):
             ReleaseDialog(self.workspace, self.settings, self).exec()
+
+    def open_releases_folder(self) -> None:
+        if self.workspace:
+            folder = self.workspace.root / "releases"
+            folder.mkdir(exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def open_connect_ai(self) -> None:
         if self.workspace:
@@ -317,34 +365,101 @@ class MainWindow(QMainWindow):
         instance = keys[current] if 0 <= current < len(keys) else "client1"
         CrashDialog(self.workspace, self.settings, texts, instance, self).exec()
 
+    def open_folder(self) -> None:
+        if self.workspace:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.workspace.root)))
+
+    def open_settings(self) -> None:
+        SettingsDialog(self.settings, self).exec()
+        self._jbr_cache.clear()
+
+    def show_help(self) -> None:
+        QMessageBox.information(
+            self, "How Mod Studio works",
+            "<h3>Making a mod, step by step</h3>"
+            "<p><b>1. Create</b> a mod on the Home page (or import one you already have).</p>"
+            "<p><b>2. Add things</b> on the My Mod page: items, blocks, recipes, sounds, ores, events and screens. "
+            "Each one is a simple form.</p>"
+            "<p><b>3. Test</b>: press <b>Play</b>. Minecraft starts with your mod inside and a test world. "
+            "The first start downloads Minecraft and takes a few minutes.</p>"
+            "<p><b>Changed a texture or recipe?</b> Press <i>Reload textures &amp; recipes</i>, then F3+T in the "
+            "game. New items and blocks need the game restarted.</p>"
+            "<p><b>Something broke?</b> <i>Explain a crash</i> reads the game output for you, and <i>Save points</i> "
+            "take you back to a version that worked.</p>"
+            "<p><b>4. Share</b>: Make a release to get the .jar file for your friends' mods folder.</p>"
+            "<p>Shortcuts: F5 Play · Ctrl+N new mod · Ctrl+1-4 switch pages.</p>")
+
     # ============================================================ elements
+    def _thumbnails(self, elements: list[Element]) -> dict:
+        store = self.workspace.element_store
+        thumbs = {}
+        for element in elements:
+            if element.type in ("item", "block"):
+                pm = widgets.pixel_art(store.texture_for(element.name), 32)
+                if pm is None:  # no texture chosen yet: the same placeholder the game shows
+                    from PySide6.QtGui import QPixmap
+
+                    from modstudio.core.elements import placeholder_png
+
+                    raw = QPixmap()
+                    raw.loadFromData(placeholder_png(element.name, element.type))
+                    pm = raw.scaled(32, 32, Qt.KeepAspectRatio, Qt.FastTransformation)
+                thumbs[element.name] = pm
+        return thumbs
+
     def _refresh_elements(self, select: str | None = None) -> None:
-        self.elements_list.clear()
         if not self.workspace:
+            self.elements_list.clear()
             return
         try:
             elements = self.workspace.element_store.load_all()
         except ElementError as exc:
             self.consoles.append("build", f"[studio] {exc}\n")
             elements = []
-        icons = {"block": "■", "item": "◆", "recipe": "⚒", "sound": "♪", "event": "⚡", "screen": "▭",
-                 "packet": "⇄", "mixin": "✎", "ore": "⛏"}
-        for element in elements:
-            tab = CREATIVE_TABS.get(element.creative_tab, element.creative_tab)
-            label = element.display_name if element.type in ("item", "block", "sound") else element.name
-            item = QListWidgetItem(f"{icons.get(element.type, '•')}  {label}")
-            tip = f"{element.type}: {self.workspace.project.mod_id}:{element.name}"
-            if element.type in ("item", "block"):
-                tip += f"\nCreative tab: {tab}"
-                if element.custom_model:
-                    tip += "\nCustom 3D model"
-            item.setToolTip(tip)
-            item.setData(Qt.UserRole, element)
-            self.elements_list.addItem(item)
-            if element.name == select:
-                self.elements_list.setCurrentItem(item)
+        order = {kind: i for i, kind in enumerate(KINDS)}
+        elements.sort(key=lambda e: (order.get(e.type, 99), (e.display_name or e.name).lower()))
+        self.content.set_elements(elements, self._thumbnails(elements), select, self.workspace.project.imported)
         self._watch_models(elements)
+        self._update_banner(elements)
         self._update_enabled()
+
+    def _update_banner(self, elements: list[Element]) -> None:
+        if not self.workspace:
+            return
+        if self.workspace.project.imported:
+            self.content.set_banner("This is your own mod, imported. Build it, play it and find crashes on the "
+                                    "Test page.", "Go to Test", lambda: self.go(PLAY), "play", theme.ACCENT_2)
+        elif not elements:
+            self.content.set_banner("Step 1: add something to your mod. An item is the easiest place to start.",
+                                    "Add an item", lambda: self.add_element("item"), "item", theme.AMBER)
+        elif not self._built_once:
+            self.content.set_banner("Step 2: try it! Press Play to start Minecraft with your mod inside.",
+                                    "Play", self.play_now, "play", theme.ACCENT)
+        elif not any(e.type == "recipe" for e in elements) and any(e.type in ("item", "block") for e in elements):
+            self.content.set_banner("Tip: add a recipe so players can craft your new things.",
+                                    "Add a recipe", lambda: self.add_element("recipe"), "recipe",
+                                    theme.KIND_COLORS["recipe"])
+        else:
+            self.content.set_banner("")
+
+    def _empty_clicked(self) -> None:
+        if self.workspace and self.workspace.project.imported:
+            self.go(PLAY)
+        else:
+            self.add_element("item")
+
+    def _element_menu(self, pos) -> None:
+        item = self.elements_list.itemAt(pos)
+        if not item:
+            return
+        self.elements_list.setCurrentItem(item)
+        menu = QMenu(self)
+        menu.addAction("Edit", self.edit_element)
+        if self.btn_give.isEnabled():
+            menu.addAction("Try in game", self.give_element)
+        menu.addSeparator()
+        menu.addAction("Delete", self.delete_element)
+        menu.exec(self.elements_list.viewport().mapToGlobal(pos))
 
     def _watch_models(self, elements: list[Element]) -> None:
         if self.model_watcher.files():
@@ -377,7 +492,7 @@ class MainWindow(QMainWindow):
                 except bbmodel.ModelImportError as exc:
                     self.consoles.append("build", f"[studio] Could not re-import {source}: {exc}\n")
         if updated and self.regenerate(quiet=True):
-            self.consoles.append("build", f"[studio] Model updated from Blockbench: {', '.join(updated)}.\n")
+            self.toast(f"3D model updated from Blockbench: {', '.join(updated)}", "success")
             if any(self.processes.is_running(i.key) for i in GAME_INSTANCES) and not self.processes.is_running("build"):
                 self.hot_reload_assets()
         # Files saved by replacing them drop out of the watch list; add them back.
@@ -387,8 +502,26 @@ class MainWindow(QMainWindow):
         item = self.elements_list.currentItem()
         return item.data(Qt.UserRole) if item else None
 
+    def _unsupported_reasons(self) -> dict[str, str]:
+        if not self.workspace:
+            return {}
+        p = self.workspace.project
+        reasons = {}
+        for kind in unsupported_kinds(p):
+            reasons[kind] = (f"Not available for {p.loader.capitalize()} on Minecraft {p.mc_version} yet."
+                             if kind != "packet" or p.loader == "forge"
+                             else "Needs Minecraft 1.20.5 or newer.")
+        return reasons
+
+    def add_dialog(self) -> None:
+        if not self.workspace or self.workspace.project.imported:
+            return
+        dialog = AddDialog(self._unsupported_reasons(), self)
+        if dialog.exec() == QDialog.Accepted and dialog.choice:
+            self.add_element(dialog.choice)
+
     def add_element(self, kind: str) -> None:
-        if self.workspace:
+        if self.workspace and not self.workspace.project.imported:
             self._open_element_dialog(kind, None)
 
     def edit_element(self) -> None:
@@ -409,13 +542,13 @@ class MainWindow(QMainWindow):
             if dialog.exec() != QDialog.Accepted:
                 return
             saved = dialog.recipe()
-            hint = "Press Hot-Reload Assets && Data (or /reload) to load it into a running server."
+            hint = "Press Reload textures & recipes (on the Test page) to load it into a running game."
         elif kind == "sound":
             dialog = SoundDialog(store, element, self)
             if dialog.exec() != QDialog.Accepted:
                 return
             saved = dialog.sound()
-            hint = "Press Hot-Reload Assets && Data, then F3+T in the game, to hear it."
+            hint = "Press Reload textures & recipes, then F3+T in the game, to hear it."
         elif kind in ("event", "screen", "packet", "mixin", "ore"):
             try:
                 existing = store.load_all()
@@ -434,32 +567,32 @@ class MainWindow(QMainWindow):
             if dialog.exec() != QDialog.Accepted:
                 return
             saved = {"event": lambda: dialog.graph(), "screen": lambda: dialog.screen()}.get(kind, dialog.element)()
-            hint = "Code changes need a game restart (or Hot-Swap for small changes inside methods)."
+            hint = "Restart the game to see it (Apply code changes works for small changes inside methods)."
             if kind == "ore":
-                hint = "Ores appear in new chunks after a restart; Try in Game places one vein near you."
+                hint = "Ores appear in new parts of the world after a restart; Try in game places one near you."
         else:
             dialog = ElementDialog(store, kind, element, self)
             if dialog.exec() != QDialog.Accepted:
                 return
             saved = dialog.element()
-            hint = "Stop the game and launch it again to see it (new items and blocks need a restart)."
+            hint = "Restart the game to see it (new items and blocks need a restart)."
         if self.regenerate(quiet=True):
             verb = "Updated" if element else "Added"
-            self.consoles.append("build", f"[studio] {verb} {saved.type} {self.workspace.project.mod_id}:{saved.name}. "
-                                          f"{hint}\n")
-            self.consoles.show_instance("build")
+            name = saved.display_name or saved.name
+            self.toast(f"{verb} {name}. {hint}", "success", 4200)
+            self.consoles.append("build", f"[studio] {verb} {saved.type} {self.workspace.project.mod_id}:{saved.name}.\n")
         self._refresh_elements(select=saved.name)
 
     def delete_element(self) -> None:
         element = self._selected_element()
         if not (self.workspace and element):
             return
-        if not self._confirm("Delete", f"Delete {element.display_name} ({element.name})? "
-                                       "Save Checkpoint first if you may want it back."):
+        if not self._confirm("Delete", f"Delete {element.display_name or element.name}? "
+                                       "(Save points on the Test page can bring it back.)"):
             return
         self.workspace.element_store.delete(element.name)
         if self.regenerate(quiet=True):
-            self.consoles.append("build", f"[studio] Deleted {element.type} {element.name}.\n")
+            self.toast(f"Deleted {element.display_name or element.name}.", "info")
         self._refresh_elements()
 
     def give_element(self) -> None:
@@ -469,84 +602,90 @@ class MainWindow(QMainWindow):
         full = f"{self.workspace.project.mod_id}:{element.name}"
         if element.type == "sound":
             self.send_commands([f"execute as @a at @s run playsound {full} master @s"])
-            return
-        if element.type == "recipe":
+        elif element.type == "recipe":
             self.send_commands([f"recipe give @a {full}"])
-            return
-        if element.type == "ore":
+        elif element.type == "ore":
             self.send_commands([f"execute at @a run place feature {full} ~2 ~-3 ~2"])
-            return
-        count = 64 if element.type == "block" else getattr(element, "stack_size", 64)
-        self.send_commands([f"give @a {full} {count}"])
-
-    def open_folder(self) -> None:
-        if self.workspace:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.workspace.root)))
-
-    def open_settings(self) -> None:
-        SettingsDialog(self.settings, self).exec()
-        self._jbr_cache.clear()
-
-    def _first_run_jdk_check(self) -> None:
-        if any(self.settings.jdk_paths.values()):
-            return
-        filled = jdk.auto_fill_settings(self.settings)
-        if filled:
-            self.settings.save()
-            self.consoles.append("build", "[studio] Found JDKs: " + ", ".join(f"Java {m} at {p}" for m, p in filled.items()) + "\n")
         else:
-            self.consoles.append("build", "[studio] No JDKs found. Open Settings to set the Java 25 path "
-                                          "(a JetBrains Runtime 25 enables full hot-swap).\n")
+            count = 64 if element.type == "block" else getattr(element, "stack_size", 64)
+            self.send_commands([f"give @a {full} {count}"])
 
     # ================================================================ running
-    def _java(self) -> tuple[Path, bool] | None:
+    def _with_java(self, then: Callable[[Path, bool], None]) -> None:
+        """Find (or download) the Java this project needs, then run ``then(java_home, jbr)``."""
         assert self.workspace
-        try:
-            _major, home = jdk.jdk_for_minecraft(self.settings, self.workspace.project.mc_version)
-        except jdk.JdkNotConfigured as exc:
-            QMessageBox.warning(self, "Java not set", str(exc))
-            self.open_settings()
-            return None
-        key = str(home)
-        if key not in self._jbr_cache:
-            info = jdk.probe_jdk(home)
-            self._jbr_cache[key] = bool(info and info["jbr"])
-        jbr = self.settings.use_jbr_enhanced_redefinition and self._jbr_cache[key]
-        return home, jbr
+        p = self.workspace.project
+
+        def ready(_major: int, home: Path) -> None:
+            key = str(home)
+            if key not in self._jbr_cache:
+                info = jdk.probe_jdk(home)
+                self._jbr_cache[key] = bool(info and info["jbr"])
+            then(home, self.settings.use_jbr_enhanced_redefinition and self._jbr_cache[key])
+
+        def failed(message: str) -> None:
+            QMessageBox.warning(self, "Java", message)
+
+        ensure_java(self, self.settings, p.mc_version, p.imported, ready, failed)
 
     def run_build(self, tasks: list[str], after: Callable[[int], None] | None = None) -> None:
         if not self.workspace or self.processes.is_running("build"):
             return
-        java = self._java()
-        if not java:
-            return
-        home, jbr = java
-        self._after_build = after
-        argv = launcher.gradle_command(self.workspace.root, tasks, self.settings, debug=False, jbr=jbr)
-        self.consoles.show_instance("build")
-        self.processes.start("build", argv, self.workspace.root, home)
+
+        def start(home: Path, jbr: bool) -> None:
+            if self.processes.is_running("build"):
+                return
+            self._after_build = after
+            argv = launcher.gradle_command(self.workspace.root, tasks, self.settings, debug=False, jbr=jbr)
+            self.consoles.show_instance("build")
+            self.processes.start("build", argv, self.workspace.root, home)
+
+        self._with_java(start)
+
+    def _toggle(self, instance: launcher.Instance) -> None:
+        if self.processes.is_running(instance.key):
+            self.processes.stop(instance.key)
+        else:
+            self.launch(instance)
 
     def launch(self, instance: launcher.Instance) -> None:
         if not self.workspace:
             return
         if instance is SERVER and not self._server_eula_ok():
             return
-        java = self._java()
-        if not java:
+
+        def start(home: Path, jbr: bool) -> None:
+            if self.processes.is_running(instance.key):
+                return
+            if not self.processes.running_keys():
+                self._last_swap = time.time()
+            if instance in GAME_INSTANCES:
+                loaded = Loadout(self.workspace.root).sync(instance.key)
+                if loaded:
+                    self.consoles.append(instance.key, f"[studio] Extra mods: {', '.join(loaded)}\n")
+            join = ""
+            if instance in (CLIENT1, CLIENT2) and self.settings.auto_join_server and \
+                    self.processes.is_running(SERVER.key):
+                join = launcher.join_address(self.settings)
+            argv = launcher.gradle_command(self.workspace.root, [instance.task], self.settings, debug=True, jbr=jbr,
+                                           join=join)
+            self.consoles.show_instance(instance.key)
+            self.processes.start(instance.key, argv, self.workspace.root, home)
+
+        self._with_java(start)
+
+    def play_now(self) -> None:
+        """One button: the server, then Player 1 joins it as soon as it is ready."""
+        if not self.workspace or not self._server_eula_ok():
             return
-        home, jbr = java
-        if not self.processes.running_keys():
-            self._last_swap = time.time()
-        if instance in GAME_INSTANCES:
-            loaded = Loadout(self.workspace.root).sync(instance.key)
-            if loaded:
-                self.consoles.append(instance.key, f"[studio] Extra mods: {', '.join(loaded)}\n")
-        join = ""
-        if instance in (CLIENT1, CLIENT2) and self.settings.auto_join_server and self.processes.is_running(SERVER.key):
-            join = launcher.join_address(self.settings)
-        argv = launcher.gradle_command(self.workspace.root, [instance.task], self.settings, debug=True, jbr=jbr, join=join)
-        self.consoles.show_instance(instance.key)
-        self.processes.start(instance.key, argv, self.workspace.root, home)
+        self.go(PLAY)
+        if self.processes.is_running(SERVER.key):
+            if not self.processes.is_running(CLIENT1.key):
+                self.launch(CLIENT1)
+            return
+        self._play_pending = True
+        self.launch(SERVER)
+        self.toast("Starting the test world. Player 1 joins when it is ready.", "info", 4500)
 
     def launch_pair(self) -> None:
         """Start the server, then both clients once the server reports it is ready."""
@@ -557,17 +696,15 @@ class MainWindow(QMainWindow):
             self._start_pair_clients()
         else:
             self.launch(SERVER)
-            self.consoles.append("server", "[studio] Clients will start when the server is ready.\n")
+            self.toast("Starting the test world. Both players join when it is ready.", "info", 4500)
 
     def _start_pair_clients(self) -> None:
         self._pair_pending = False
         for client in (CLIENT1, CLIENT2):
             if not self.processes.is_running(client.key):
                 self.launch(client)
-        if self.settings.auto_join_server:
-            self.consoles.append("server", "[studio] Both clients will join the server on their own.\n")
-        else:
-            self.consoles.append("server", "[studio] In each client: Multiplayer > Direct Connection > localhost\n")
+        if not self.settings.auto_join_server:
+            self.consoles.append("server", "[studio] In each game: Multiplayer > Direct Connection > localhost\n")
 
     def _server_eula_ok(self) -> bool:
         assert self.workspace
@@ -576,8 +713,8 @@ class MainWindow(QMainWindow):
             return True
         answer = QMessageBox.question(
             self, "Minecraft EULA",
-            "The test server needs you to accept the Minecraft EULA (https://aka.ms/MinecraftEULA).\n\nDo you accept it?",
-        )
+            "The test server needs you to accept the Minecraft EULA (https://aka.ms/MinecraftEULA).\n\n"
+            "Do you accept it?")
         if answer != QMessageBox.Yes:
             return False
         self.workspace.provision_run_dirs(self.settings, accept_eula=True)
@@ -585,34 +722,69 @@ class MainWindow(QMainWindow):
 
     def _on_output(self, key: str, text: str) -> None:
         self.consoles.append(key, text)
-        if key == SERVER.key and self._pair_pending and "Done (" in text:
-            self._start_pair_clients()
+        if key == SERVER.key and "Done (" in text:
+            self._set_running(SERVER.key, "running")
+            if self._pair_pending:
+                self._start_pair_clients()
+            if self._play_pending:
+                self._play_pending = False
+                if not self.processes.is_running(CLIENT1.key):
+                    self.launch(CLIENT1)
+        elif key in (CLIENT1.key, CLIENT2.key) and ("Setting user:" in text or "Sound engine started" in text
+                                                    or "Connecting to" in text):
+            self._set_running(key, "running")
 
-    def _set_running(self, key: str, running: bool) -> None:
+    def _set_running(self, key: str, state: str) -> None:
+        running = state in ("starting", "running")
         self.consoles.set_running(key, running)
+        card = self.play.cards.get(key)
+        if card:
+            card.status.set_state(state)
+            if key != "build":
+                card.start.setText("Stop" if running else "Start")
+                card.start.setObjectName("danger" if running else "")
+                card.start.setIcon(widgets.icons.icon("stop" if running else "play",
+                                                      theme.RED if running else theme.TEXT, 18))
+                card.start.style().unpolish(card.start)
+                card.start.style().polish(card.start)
 
     def _on_finished(self, key: str, code: int) -> None:
-        self._set_running(key, False)
+        crashed = code not in (0, 15, 143, -1) and key in INSTANCES
+        self._set_running(key, "error" if crashed and key != "build" else "stopped")
         if key == SERVER.key:
             self._pair_pending = False
+            self._play_pending = False
         if key == "build":
             callback, self._after_build = self._after_build, None
             if callback:
                 callback(code)
             elif code == 0:
-                self.consoles.append("build", "[studio] Build succeeded. Use Mark Working Build to tag it.\n")
-        if code not in (0, 15, 143) and key in INSTANCES:
-            self.consoles.append(key, "[studio] It stopped with an error. Press Explain Crash for a plain-words reading.\n")
+                self._built_once = True
+                self.toast("Build finished. Your mod works! Save it with Mark as working.", "success", 4200)
+                self._update_banner(self._current_elements())
+            else:
+                self.play.card_build.status.set_state("error")
+                self.toast("The build failed. Press Explain a crash to see why.", "error", 5000)
+        if crashed and key != "build":
+            self.toast(f"{INSTANCES[key].label} stopped with an error. Press Explain a crash for a plain-words "
+                       "reading.", "error", 5500)
+
+    def _current_elements(self) -> list[Element]:
+        return [self.elements_list.item(i).data(Qt.UserRole) for i in range(self.elements_list.count())]
 
     # ============================================================ hot reload
     def hot_reload_assets(self) -> None:
         def done(code: int) -> None:
             if code != 0:
+                self.toast("Could not rebuild the resources. See the Build output.", "error")
                 return
             if self.processes.is_running(SERVER.key):
                 self.send_commands(["reload"])
             if any(self.processes.is_running(c.key) for c in (CLIENT1, CLIENT2)):
-                self.consoles.append("build", "[studio] Resources rebuilt. Press F3+T in each client to reload textures and models.\n")
+                self.toast("Reloaded. Press F3+T in each game window to see new textures and models.", "success",
+                           4500)
+            else:
+                self.toast("Resources rebuilt.", "success")
 
         self.run_build(["processResources"], after=done)
 
@@ -620,43 +792,48 @@ class MainWindow(QMainWindow):
         assert self.workspace
         running = [i for i in GAME_INSTANCES if self.processes.is_running(i.key)]
         if not running:
-            QMessageBox.information(self, "Hot-swap", "Launch a client or the server first.")
+            self.toast("Start the game first, then apply code changes while it runs.", "warning")
             return
         started = time.time()
 
         def done(code: int) -> None:
             if code != 0:
-                self.consoles.append("build", "[studio] compileJava failed; nothing was swapped.\n")
+                self.toast("The code has an error, so nothing was changed. See the Build output.", "error")
                 return
             classes_root = self.workspace.classes_output_dir()
             changed = jdwp.changed_class_files(classes_root, self._last_swap)
             if not changed:
-                self.consoles.append("build", "[studio] No changed classes since the last swap.\n")
+                self.toast("No code changed since last time.", "info")
                 return
+            swapped = 0
             for instance in running:
                 port = launcher.debug_port(self.settings, instance)
                 try:
                     result = jdwp.hotswap(port, classes_root, changed)
+                    swapped += len(result.redefined)
                     self.consoles.append(instance.key, f"[studio] Hot-swapped {len(result.redefined)} class(es): "
                                                        f"{', '.join(result.redefined) or 'none loaded yet'}\n")
                 except Exception as exc:  # noqa: BLE001
                     self.consoles.append(instance.key, f"[studio] Hot-swap failed on port {port}: {exc}\n"
                                                        "[studio] New items, blocks or registry entries need a restart.\n")
             self._last_swap = started
+            if swapped:
+                self.toast("Code changes applied to the running game.", "success")
+            else:
+                self.toast("This change needs a restart of the game.", "warning")
 
         self.run_build(["compileJava"], after=done)
 
-    # ============================================================= dev bar
+    # ============================================================= commands
     def _send_typed_command(self) -> None:
         text = self.command_input.text().strip()
         if text:
-            self.send_commands([text])
+            self.send_commands([text.lstrip("/")])
             self.command_input.clear()
 
     def send_commands(self, commands: list[str]) -> None:
         if not self.processes.is_running(SERVER.key):
-            self.consoles.append("server", "[studio] Start the server to use the dev command bar.\n")
-            self.consoles.show_instance("server")
+            self.toast("Start the test world first (press Play).", "warning")
             return
         try:
             with RconClient("127.0.0.1", self.settings.rcon_port, self.settings.rcon_password, timeout=3) as rcon:
@@ -665,60 +842,79 @@ class MainWindow(QMainWindow):
                     self.consoles.append("server", f"[rcon] /{command}\n" + (f"{reply}\n" if reply else ""))
         except Exception as exc:  # noqa: BLE001
             self.consoles.append("server", f"[rcon] {exc}\n")
+            self.toast("The test world is still starting. Try again in a moment.", "warning")
+            return
         self.consoles.show_instance("server")
 
-    # ================================================================== git
+    # ============================================================ save points
     def _refresh_history(self) -> None:
         self.history.clear()
         if not self.snapshots:
             return
-        for cp in self.snapshots.history():
-            label = f"{'✓ ' if cp.is_working else ''}{cp.when:%m-%d %H:%M}  {cp.message}"
-            item = QListWidgetItem(label)
-            item.setToolTip(cp.sha)
+        try:
+            checkpoints = self.snapshots.history()
+        except Exception:  # noqa: BLE001 - a damaged repository should not stop the studio
+            checkpoints = []
+        if not checkpoints:
+            empty = QListWidgetItem("No save points yet.\nPress Save now after a change you like.")
+            empty.setFlags(Qt.NoItemFlags)
+            self.history.addItem(empty)
+        for cp in checkpoints:
+            item = QListWidgetItem(f"{'★ ' if cp.is_working else ''}{cp.message}\n{cp.when:%b %d, %H:%M}")
+            item.setToolTip(cp.sha + ("  (marked as working)" if cp.is_working else ""))
+            if cp.is_working:
+                item.setForeground(theme.QColor(theme.ACCENT))
             self.history.addItem(item)
 
     def save_checkpoint(self) -> None:
         if not self.snapshots:
             return
-        message, ok = QInputDialog.getText(self, "Save Checkpoint", "Describe this checkpoint (optional):")
+        message, ok = QInputDialog.getText(self, "Save point", "What did you change? (optional)")
         if not ok:
             return
         sha = self.snapshots.save_checkpoint(message.strip() or None)
-        self.consoles.append("build", f"[git] {'Saved checkpoint ' + sha[:8] if sha else 'Nothing changed since the last checkpoint'}\n")
+        self.toast("Saved." if sha else "Nothing changed since the last save point.", "success" if sha else "info")
         self._refresh_history()
 
     def mark_working(self) -> None:
         if self.snapshots:
-            sha = self.snapshots.mark_working()
-            self.consoles.append("build", f"[git] Marked {sha[:8]} as the last working build\n")
+            self.snapshots.mark_working()
+            self.toast("Marked as working. You can always come back to this version.", "success")
             self._refresh_history()
 
     def _confirm(self, title: str, text: str) -> bool:
         return QMessageBox.question(self, title, text) == QMessageBox.Yes
 
     def revert_checkpoint(self) -> None:
-        if self.snapshots and self._confirm("Revert", "Discard every change since the last checkpoint?"):
+        if self.snapshots and self._confirm("Undo changes", "Throw away every change since the last save point?"):
             try:
                 self.snapshots.revert_to_last_checkpoint()
-                self.consoles.append("build", "[git] Reverted to the last checkpoint\n")
+                self.toast("Back to the last save point.", "success")
             except Exception as exc:  # noqa: BLE001
-                QMessageBox.warning(self, "Revert", str(exc))
+                QMessageBox.warning(self, "Undo changes", str(exc))
             self._refresh_history()
+            self._refresh_elements()
 
     def revert_working(self) -> None:
-        if self.snapshots and self._confirm("Revert", "Go back to the last build marked as working? Later checkpoints stay in Git history."):
+        if self.snapshots and self._confirm("Back to working",
+                                            "Go back to the last version marked as working? Later save points stay "
+                                            "in the list."):
             try:
-                sha = self.snapshots.revert_to_last_working()
-                self.consoles.append("build", f"[git] Reverted to working build {sha[:8]}\n")
+                self.snapshots.revert_to_last_working()
+                self.toast("Back to the last working version.", "success")
             except Exception as exc:  # noqa: BLE001
-                QMessageBox.warning(self, "Revert", str(exc))
+                QMessageBox.warning(self, "Back to working", str(exc))
             self._refresh_history()
+            self._refresh_elements()
 
     # ============================================================== closing
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        if self.processes.running_keys() and not self._confirm("Quit", "Stop the running game and build processes and quit?"):
+        if self.processes.running_keys() and not self._confirm("Quit", "Stop the running game and quit?"):
             event.ignore()
             return
         self.processes.stop_all()
         event.accept()
+
+
+# Kept for code that imported it from here.
+__all__ = ["MainWindow", "gradle_java"]

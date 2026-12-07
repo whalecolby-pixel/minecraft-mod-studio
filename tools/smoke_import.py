@@ -49,6 +49,11 @@ def main(url: str, target: Path) -> int:
     major, home = jdk.ensure_java(settings, info.mc_version, imported=True)
     os.environ["JAVA_HOME"] = str(home)
     print(f"[import] Java {major}: {home}", flush=True)
+    # Diagnostics: does the mod configure on its own, and with the studio's init script?
+    from modstudio.core.gradle_wrapper import gradlew_command
+
+    plain = subprocess.call([*gradlew_command(target), "help", "--console=plain"], cwd=target)
+    print(f"[import] gradle help without the studio's runs: exit {plain}", flush=True)
     build = launcher.gradle_command(target, ["build"], settings, debug=False)
     print("$", " ".join(build), flush=True)
     if subprocess.call(build, cwd=target) != 0:
