@@ -57,6 +57,7 @@ def main(url: str, target: Path) -> int:
     build = launcher.gradle_command(target, ["build"], settings, debug=False)
     print("$", " ".join(build), flush=True)
     if subprocess.call(build, cwd=target) != 0:
+        subprocess.call([*build, "--stacktrace"], cwd=target)
         print("[import] FAILED: build")
         return 1
     server = launcher.gradle_command(target, ["runServer"], settings, debug=False)

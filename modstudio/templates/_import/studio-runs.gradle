@@ -58,8 +58,10 @@ allprojects { p ->
             r.vmArgs(studioVmArgs(serverPort))
         }
     }
+    // Added after the build script has run: creating runs while Loom is still being
+    // applied makes newer Loom versions set up Minecraft before the mod's own settings.
     ['fabric-loom', 'net.fabricmc.fabric-loom', 'org.quiltmc.loom'].each { id ->
-        p.pluginManager.withPlugin(id) { addLoomRuns() }
+        p.pluginManager.withPlugin(id) { p.afterEvaluate { addLoomRuns() } }
     }
 
     // NeoForge ModDevGradle (and its Forge 1.17-1.20.1 flavour)

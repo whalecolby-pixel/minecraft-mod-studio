@@ -4,13 +4,23 @@ A cross-platform desktop studio for making Minecraft Java Edition mods: create a
 design its content, build it, and test it in two clients and a local server without
 touching a terminal.
 
-**Supported:** Minecraft 26.1.x with Fabric, NeoForge, Forge and Quilt (Java 25), and
-Minecraft 1.21.1 with Fabric and NeoForge (Java 21). Each combination is a template pack;
-more can be added without changing app code. See [ARCHITECTURE.md](ARCHITECTURE.md).
+**Supported:** every Minecraft release from 1.20.1 to 26.1.x. Fabric works on all of them,
+NeoForge from 1.20.4, Forge on 1.20.1 and 26.1, Quilt on 26.1. CI builds and starts a test
+server for 25 version and loader combinations. Newer releases show up in the version list
+on their own and are marked "new" until they have been tested. The studio downloads the
+right Java for each version by itself and switches between them automatically.
+Each loader family is a template pack; more can be added without changing app code. See
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## What it does
 
-**Make content** (left panel; each one is a JSON file in `elements/`, turned into code for
+**Bring your own mod:** **Import a mod** on the Home page opens an existing Fabric,
+Quilt, NeoForge or Forge project (Loom or ModDevGradle). Your files are not changed: the
+studio adds its test runs through a Gradle init script and keeps its save points in a
+separate history, so you can build, run two clients and a server, hot-swap, add mods and
+explain crashes on your own project.
+
+**Make content** (My Mod page; each one is a JSON file in `elements/`, turned into code for
 the project's loader):
 
 - **Items and blocks**: stack size, rarity, fire resistance; hardness, blast resistance,
@@ -65,7 +75,8 @@ the project's loader):
 ## Requirements
 
 - Python 3.12+
-- A Java 25 JDK for Minecraft 26.1 (and Java 21 for 1.21.1). For full hot-swap use a
+- Java is downloaded for you (Eclipse Temurin, from adoptium.net) the first time a version
+  needs it. You can still point Settings at your own JDKs; for full hot-swap use a
   **JetBrains Runtime** build (github.com/JetBrains/JetBrainsRuntime/releases).
 - Internet access on first build (Gradle, loader mavens, Minecraft assets).
 - Optional: ffmpeg (to convert sounds), Blockbench (for models).
@@ -89,15 +100,20 @@ python -m modstudio
 On Linux, Qt needs a few system libraries if they are not already installed:
 `sudo apt install libegl1 libxkbcommon0 libfontconfig1` (Debian/Ubuntu).
 
-## First mod in six steps
+## First mod in five steps
 
-1. **Settings → Find installed JDKs** (or set the Java paths by hand).
-2. **New Project**: pick a Minecraft version and loader, tick the EULA box for the test server.
-3. **Build**: the first build downloads Gradle, the loader and Minecraft and takes a few minutes.
-4. **+ Item** or **+ Block** (or **+ More** for recipes, sounds, events, screens…), fill in, Save.
-5. **Multiplayer Test Pair**: the server starts, then both clients join it. Select your
-   item and press **Try in Game**.
-6. Edit your main class inside a protected region, then **Hot-Swap Java**.
+1. **Create a new mod** on Home: name it, pick a Minecraft version and a loader (the
+   wizard explains each one), and accept the Minecraft EULA for the test server.
+2. **Add an item** (or a block, recipe, sound, event, screen…) on **My Mod** and save it.
+3. **Play** on the **Test** page. The first time, the studio downloads Java, Gradle, the
+   loader and Minecraft, which takes a few minutes.
+4. **Test multiplayer** starts a server and two players that join it. Select your item and
+   press **Try in game**.
+5. Edit your main class inside a protected region, then **Apply code changes** while the
+   game runs.
+
+Project files are rebuilt automatically when you save; **Rebuild project files** in the
+gear menu on My Mod does it by hand.
 
 ## Tests
 
@@ -111,11 +127,14 @@ and checks the content over RCON (`tools/smoke_mod.py`).
 
 ## Version defaults
 
-Bundled defaults live in `modstudio/data/versions.json`. Use **Refresh versions** in the
-New Project dialog to pull the newest loader and API builds.
+Bundled defaults live in `modstudio/data/versions.json`. When you pick a version the
+studio looks up the newest loader and API builds for it online, and remembers them.
 
 ## Known limits
 
+- Packets need Minecraft 1.20.5 or newer.
+- Imported projects are built and tested as they are: the content editors (items, blocks,
+  recipes…) are for projects made in the studio.
 - Forge projects do not support packets and mixins yet (the studio says so instead of
   generating code that would not build).
 - Event actions run as commands with full permission, at the event's position, as the player.

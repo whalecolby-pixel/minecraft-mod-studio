@@ -8,14 +8,16 @@ Keep this file in step with the code: every module, file path and data schema is
 minecraft-mod-studio/
 ├── modstudio/
 │   ├── __main__.py            Entry point: python -m modstudio
-│   ├── app.py                 QApplication setup and dark Fusion theme
+│   ├── app.py                 QApplication setup, bundled Inter font, theme
 │   ├── mcp_server.py          MCP server (stdio) for Claude Desktop / Claude Code: python -m modstudio.mcp_server --project <dir>
 │   ├── core/                  Pure Python, no Qt: everything here is unit-tested
 │   │   ├── paths.py           Package, template, config and cache folders (pathlib only)
 │   │   ├── settings.py        Settings dataclass <-> <config>/settings.json
-│   │   ├── versions.py        Version catalog, Java mapping, unobfuscated (26.1+) check, loaders_for()
-│   │   ├── version_resolver.py Pull newest loader / API versions (Fabric meta, NeoForge and Forge maven)
-│   │   ├── jdk.py             JDK probe (version, JBR?), discovery, per-MC-version selection
+│   │   ├── versions.py        Version catalog, Java mapping, loader support per version, features(mc) flags, data folder names
+│   │   ├── version_resolver.py Pull Minecraft releases (Mojang manifest) and newest loader / API versions per version
+│   │   ├── jdk.py             JDK probe (version, JBR?), discovery, per-MC-version selection, ensure_java()
+│   │   ├── java_installer.py  Download and unpack Eclipse Temurin from the Adoptium API (checksum verified)
+│   │   ├── importer.py        Detect an existing Fabric/Quilt/NeoForge/Forge project; init-script test runs
 │   │   ├── gradle_wrapper.py  Download/cache wrapper jar; write gradlew, gradlew.bat
 │   │   ├── elements.py        Item, block, recipe and sound elements; elements/ store; placeholder PNGs; ogg conversion
 │   │   ├── designers.py       Event graph, screen, packet, mixin and ore elements (event graphs compile to Java here)
@@ -33,7 +35,14 @@ minecraft-mod-studio/
 │   │   ├── ai_explain.py      Ask Claude to explain a crash (Anthropic SDK)
 │   │   └── release.py         Build and server-test the mod for several versions/loaders, collect jars
 │   ├── ui/                    PySide6 widgets
-│   │   ├── main_window.py     Toolbar, content panel, launch bar, dev bar, consoles, Git bar, Blockbench watcher
+│   │   ├── theme.py           Colours, QSS style sheet, per-kind colours
+│   │   ├── icons.py           Line icons drawn with QPainter (no image files)
+│   │   ├── widgets.py         Cards, chips, nav rail, animated page stack, toasts, status pill, flow layout
+│   │   ├── pages.py           Home, My Mod, Test and Share pages
+│   │   ├── main_window.py     Nav rail + pages, Java setup before builds, save points, Blockbench watcher
+│   │   ├── add_dialog.py      "What do you want to add?" picker
+│   │   ├── import_dialog.py   Import an existing mod project
+│   │   ├── java_setup.py      Download-Java progress dialog
 │   │   ├── process_manager.py One QProcess per instance, merged output, logs in .modstudio/logs
 │   │   ├── console_tabs.py    Build / Client 1 / Client 2 / Server log tabs
 │   │   ├── background.py      run_in_background() on a QThreadPool
@@ -46,11 +55,14 @@ minecraft-mod-studio/
 │   │   ├── mods_dialog.py     Mod browser and loadout table
 │   │   ├── ai_dialogs.py      Explain Crash and Connect AI dialogs
 │   │   ├── release_dialog.py  Release matrix dialog
-│   │   ├── new_project_dialog.py
+│   │   ├── new_project_dialog.py  Three-step wizard; creates the project in the background
 │   │   └── settings_dialog.py
 │   ├── data/versions.json     Bundled version catalog
+│   ├── data/fonts/            Inter (SIL Open Font License, see OFL.txt)
 │   └── templates/             Template packs (see below)
 ├── tools/smoke_mod.py         CI: build a sample mod with every element type, run the server, check over RCON
+├── tools/smoke_import.py      CI: import a real mod repo, build it, run the studio's server run
+├── tools/check_java_download.py CI: download a JDK with the studio's installer
 ├── tests/                     pytest suite (fake JDWP/RCON/HTTP, offscreen Qt tests)
 └── .github/workflows/tests.yml  pytest on Linux, Windows, macOS; a real build + server run per pack
 ```
@@ -160,6 +172,32 @@ pack; a file in a later layer replaces the same output path from an earlier one.
 | `neoforge-modern` | `shared-modern` |
 | `neoforge-legacy` | `shared-legacy`, `neoforge-modern` |
 | `forge-modern` | `shared-modern`; `unsupported`: `packet`, `mixin` |
+| `forge-legacy` | `shared-legacy` (ModDevGradle legacyforge, 1.20.1); `unsupported`: `packet`, `mixin` |
+
+Legacy packs cover 1.20.1 to 1.21.11. Differences between those versions (data folder
+names, recipe format, item components, `setId`, payload API, `ResourceLocation` vs
+`Identifier`, pack format) are switched inside templates with `f`, the flags from
+`versions.features(mc)`, and `dirs`, the folder names from `versions.data_dirs(mc)`.
+`rl(ns, path)` writes the right identifier constructor. Element kinds a version cannot do
+(packets below 1.20.5) are refused by `workspace.unsupported_kinds`.
+
+## Java
+
+`versions.gradle_java(mc)` is the Java a build needs (at least 21, for Gradle).
+`jdk.ensure_java` uses, in order: the path set in Settings, a Java the studio downloaded
+(`<cache>/java/temurin-<major>`), or `JAVA_HOME` if it is the right major; otherwise it
+downloads Temurin with `java_installer`. The UI shows a progress dialog
+(`ui/java_setup.py`) before any build or run that needs a Java it does not have yet.
+
+## Imported projects
+
+`importer.detect` reads `fabric.mod.json`, `quilt.mod.json`, `META-INF/neoforge.mods.toml`
+/ `mods.toml` and `gradle.properties`. An imported project gets only `modstudio.json` and
+a `.modstudio/` folder: `studio-runs.gradle` is passed with `--init-script` and adds the
+studio's Client 1, Client 2 and Server runs to Loom or ModDevGradle; `tasks.json` maps the
+studio's task names to them. Save points use a git directory under the cache
+(`git_snapshots.separate_git_dir`) so the mod's own repository is untouched. Regeneration
+is skipped for imported projects.
 
 `shared-*` hold loader-neutral resources and code: models, blockstates, client items
 (modern only), loot tables, recipes, tags, lang, `sounds.json`, worldgen features,
