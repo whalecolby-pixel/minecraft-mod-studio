@@ -7,16 +7,16 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from modstudio.core import jdk
+from modstudio.core import java_installer, jdk
 from modstudio.core.settings import Settings
 
 JAVA_HINTS = {
-    "8": "Minecraft 1.16.5 and older",
-    "17": "Minecraft 1.17 to 1.20.4",
-    "21": "Minecraft 1.20.5 to 1.21.x",
+    "8": "Only for imported mods on Minecraft 1.16.5 and older",
+    "17": "Only for imported mods on Minecraft 1.17 to 1.20.4",
+    "21": "Minecraft 1.20.1 to 1.21.x",
     "25": "Minecraft 26.1 and newer",
 }
 
@@ -30,14 +30,20 @@ class SettingsDialog(QDialog):
         self._jdk_edits: dict[str, QLineEdit] = {}
         self._jdk_status: dict[str, QLabel] = {}
 
-        jdk_box = QGroupBox("Java (JDK) paths")
+        jdk_box = QGroupBox("Java")
         jdk_form = QFormLayout(jdk_box)
+        intro = QLabel("Mod Studio downloads the Java each Minecraft version needs by itself. "
+                       "Fill these in only if you want it to use a Java you installed.")
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        jdk_form.addRow(intro)
         for major in ("25", "21", "17", "8"):
             edit = QLineEdit(settings.jdk_paths.get(major, ""))
             edit.setPlaceholderText(JAVA_HINTS[major])
             browse = QPushButton("Browse…")
             browse.clicked.connect(lambda _=False, m=major: self._browse(m))
             status = QLabel()
+            status.setObjectName("muted")
             status.setTextInteractionFlags(Qt.TextSelectableByMouse)
             row = QHBoxLayout()
             row.addWidget(edit, 1)
@@ -51,7 +57,8 @@ class SettingsDialog(QDialog):
             self._jdk_status[major] = status
         detect = QPushButton("Find installed JDKs")
         detect.clicked.connect(self._detect)
-        self.jbr = QCheckBox("Use JetBrains Runtime enhanced hot-swap (-XX:+AllowEnhancedClassRedefinition) when the JDK is a JBR")
+        self.jbr = QCheckBox("Allow bigger code changes while the game runs (needs a JetBrains Runtime)")
+        self.jbr.setToolTip("Adds -XX:+AllowEnhancedClassRedefinition when the Java is a JetBrains Runtime")
         self.jbr.setChecked(settings.use_jbr_enhanced_redefinition)
         jdk_form.addRow("", detect)
         jdk_form.addRow("", self.jbr)
@@ -91,11 +98,20 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
 
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 8, 0)
+        body_layout.addWidget(jdk_box)
+        body_layout.addWidget(test_box)
+        body_layout.addWidget(online_box)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(body)
         layout = QVBoxLayout(self)
-        layout.addWidget(jdk_box)
-        layout.addWidget(test_box)
-        layout.addWidget(online_box)
+        layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
+        self.resize(720, 760)
         for major in self._jdk_edits:
             self._check(major)
 
@@ -116,7 +132,9 @@ class SettingsDialog(QDialog):
         text = self._jdk_edits[major].text().strip()
         label = self._jdk_status[major]
         if not text:
-            label.setText("Not set")
+            downloaded = java_installer.installed_java(int(major))
+            label.setText(f"Using the Java Mod Studio downloaded ({downloaded})" if downloaded
+                          else "Not set: downloaded automatically when a project needs it")
             return
         info = jdk.probe_jdk(Path(text))
         if not info:

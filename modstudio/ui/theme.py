@@ -161,6 +161,7 @@ QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {ACCE
 QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT}, stop:1 {ACCENT_2}); border-color: {ACCENT};
 }}
+QCheckBox::indicator:checked {{ image: url("{{check_mark}}"); }}
 
 /* ---------------------------------------------------------- containers */
 QFrame#card {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 16px; }}
@@ -259,12 +260,16 @@ def _with_arrows(sheet: str) -> str:
     folder = cache_dir() / "ui"
     folder.mkdir(parents=True, exist_ok=True)
     paths = {}
-    for key, name, angle in (("arrow_down", "next", 90), ("arrow_up", "next", -90)):
+    for key, name, angle, color, width in (("arrow_down", "next", 90, MUTED, 2.4),
+                                           ("arrow_up", "next", -90, MUTED, 2.4),
+                                           ("check_mark", "check", 0, "#0b0d17", 3.0)):
         path = folder / f"{key}.png"
         if not path.exists():
             from PySide6.QtGui import QTransform
 
-            image = icons.pixmap(name, MUTED, 24, 2.4, 1.0).toImage().transformed(QTransform().rotate(angle))
+            image = icons.pixmap(name, color, 24, width, 1.0).toImage().transformed(QTransform().rotate(angle))
             image.save(str(path))
         paths[key] = path.as_posix()
-    return sheet.replace("{arrow_down}", paths["arrow_down"]).replace("{arrow_up}", paths["arrow_up"])
+    for key, value in paths.items():
+        sheet = sheet.replace("{" + key + "}", value)
+    return sheet
