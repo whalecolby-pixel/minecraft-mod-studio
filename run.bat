@@ -2,13 +2,13 @@
 rem Start Minecraft Mod Studio on Windows (double-click this file).
 rem The first run sets up a private Python environment; later runs update packages when needed.
 cd /d "%~dp0"
-where py >/dev/null 2>/dev/null && (set "PY=py -3") || (set "PY=python")
+where py >nul 2>nul && (set "PY=py -3") || (set "PY=python")
 if not exist .venv (
   echo First run: setting up, this takes a minute...
   %PY% -m venv .venv || goto nopython
   .venv\Scripts\python -m pip install --upgrade pip >nul
 )
-fc /b requirements.txt .venv\requirements-installed >/dev/null 2>nul
+fc /b requirements.txt .venv\requirements-installed >nul 2>nul
 if errorlevel 1 (
   echo Installing or updating Python packages...
   .venv\Scripts\python -m pip install -r requirements.txt || goto failed

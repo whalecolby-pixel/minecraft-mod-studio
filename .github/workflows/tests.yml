@@ -79,6 +79,8 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
+      # Maven Central answers 429 (too many requests) when every job downloads at once.
+      max-parallel: 8
       matrix:
         include:
           - { mc: "26.1.2", loader: fabric }
@@ -114,6 +116,14 @@ jobs:
       - name: Virtual display for the client
         run: sudo apt-get update && sudo apt-get install -y xvfb mesa-utils libgl1-mesa-dri imagemagick
       - run: pip install -r requirements.txt
+      # Reuse Gradle's downloads from earlier runs, so fewer requests reach Maven Central.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ matrix.loader }}-${{ matrix.mc }}-${{ hashFiles('modstudio/templates/**') }}
+          restore-keys: gradle-${{ matrix.loader }}-${{ matrix.mc }}-
       - name: Build, run the server and check the content
         env:
           MODSTUDIO_CACHE_DIR: ${{ runner.temp }}/studio-cache
