@@ -95,8 +95,9 @@ the project's loader):
 - **Health check**: tips on heavy content, a live ticks measurement of the test server, and
   checks for JEI, EMI, Jade, Sodium and other popular mods, which it can add to the test
   world in one click.
-- **Connect AI**: an MCP server so Claude Desktop or Claude Code can read the project,
-  add items, blocks and recipes, import models, build, read logs and run commands.
+- **Connect AI**: an MCP server so Claude Desktop or Claude Code can list, open and create
+  projects, add items, blocks and recipes, import models, build, read logs and run commands.
+  See [Use it from Claude Desktop](#use-it-from-claude-desktop).
 
 **Ship it:**
 
@@ -113,6 +114,45 @@ the project's loader):
 - **Guided tutorials**: step-by-step quests on Home with a spotlight on the next button.
 - **Protected regions**: your code between `// <protected-region id="...">` markers
   survives when the studio regenerates a file.
+
+## Use it from Claude Desktop
+
+Claude Desktop can drive the studio for you: "make a Fabric 1.21.1 mod called Gems with a
+ruby ore and a ruby sword, then build it".
+
+The easy way: open a project in the studio, choose **AI > Connect**, press **Copy Desktop
+Config**, and paste it into Claude Desktop's config as in step 2 below.
+
+By hand on Windows:
+
+1. Start the studio once with `run.bat`, so its Python environment (`.venv`) exists.
+2. In Claude Desktop, open **Settings > Developer > Edit Config**. It shows the file
+   `%APPDATA%\Claude\claude_desktop_config.json`: open it with Notepad.
+3. Paste this, changing `C:\\Users\\you\\minecraft-mod-studio` to the folder you put the studio in
+   (in JSON every `\` is written twice). If the file already has an `"mcpServers"` section, add
+   only the `"minecraft-mod-studio"` entry inside it.
+
+   ```json
+   {
+     "mcpServers": {
+       "minecraft-mod-studio": {
+         "command": "C:\\Users\\you\\minecraft-mod-studio\\.venv\\Scripts\\python.exe",
+         "args": ["-m", "modstudio.mcp_server"],
+         "cwd": "C:\\Users\\you\\minecraft-mod-studio",
+         "env": {"PYTHONPATH": "C:\\Users\\you\\minecraft-mod-studio"}
+       }
+     }
+   }
+   ```
+
+4. Save, quit Claude Desktop fully (right-click its tray icon > Quit) and start it again.
+   `minecraft-mod-studio` then shows up in Claude's list of tools and connectors. If it
+   shows an error instead, **Settings > Developer** has its log.
+
+Claude starts with no project open: ask it to list your projects, open one or create a new
+one. Add `"--project", "C:\\path\\to\\mod"` to `args` to start with a project open. Claude
+only changes files inside the open project, and asks before each tool runs unless you allow
+it. The test server tools work while the studio is running it.
 
 ## Requirements
 

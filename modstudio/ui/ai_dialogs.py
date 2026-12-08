@@ -171,8 +171,11 @@ class CrashDialog(QDialog):
 def mcp_config(project_root: Path) -> dict:
     """Claude Desktop / Claude Code MCP config for this project."""
     package_root = Path(__file__).resolve().parent.parent.parent
+    python = sys.executable
+    if python.lower().endswith("pythonw.exe"):  # run.bat starts the studio windowless; the server needs stdio
+        python = python[:-len("pythonw.exe")] + "python.exe"
     return {"mcpServers": {"minecraft-mod-studio": {
-        "command": sys.executable,
+        "command": python,
         "args": ["-m", "modstudio.mcp_server", "--project", str(project_root)],
         "cwd": str(package_root),
         "env": {"PYTHONPATH": str(package_root)},
@@ -193,7 +196,8 @@ class ConnectAiDialog(QDialog):
 
         intro = QLabel(
             "The studio includes an MCP server, so Claude can read this project, add items and blocks, "
-            "run builds, read the console logs, explain crashes and send server commands.<br><br>"
+            "run builds, read the console logs, explain crashes and send server commands. It starts with this "
+            "project open, and Claude can also list, open and create your other projects.<br><br>"
             "<b>Claude Desktop:</b> Settings → Developer → Edit Config, then merge this into "
             "<code>claude_desktop_config.json</code> and restart Claude Desktop.")
         intro.setWordWrap(True)

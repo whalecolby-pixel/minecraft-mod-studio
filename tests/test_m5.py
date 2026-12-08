@@ -131,6 +131,52 @@ def test_mcp_server_tools(tmp_path):
     assert 'tellraw @s \\"Hi\\"' in (root / "src/main/java/com/example/demo/ModEvents.java").read_text()
 
 
+def test_mcp_server_projects(tmp_path, monkeypatch):
+    """Without --project, Claude can list, open and create projects."""
+    import asyncio
+
+    from modstudio.core import version_resolver
+    from modstudio.core.settings import Settings
+    from modstudio.core.workspace import Project, Workspace
+    from modstudio.mcp_server import create_server
+
+    settings = Settings()
+    settings.default_workspace_root = str(tmp_path / "projects")
+    settings.save()
+    existing = tmp_path / "projects" / "gems"
+    Workspace.create(existing, Project("gems", "Gems", "com.example.gems", "1.21.1", "fabric"), Settings(),
+                     install_wrapper=False)
+    monkeypatch.setattr(version_resolver, "ensure_versions", lambda mc, loader: {})
+    monkeypatch.setattr("modstudio.core.gradle_wrapper.install_wrapper", lambda *a, **k: None)
+    server = create_server()
+
+    async def run():
+        info = await server.call_tool("project_info", {})
+        assert "open_project" in str(info)
+        with pytest.raises(Exception, match="No project is open"):
+            await server.call_tool("list_elements", {})
+        listed = str(await server.call_tool("list_projects", {}))
+        assert "gems" in listed and "1.21.1" in listed
+        await server.call_tool("open_project", {"folder": str(existing)})
+        await server.call_tool("save_item", {"name": "ruby", "display_name": "Ruby"})
+        assert (existing / "elements/ruby.json").exists()
+        with pytest.raises(Exception, match="not a Mod Studio project"):
+            await server.call_tool("open_project", {"folder": str(tmp_path)})
+        with pytest.raises(Exception, match="cannot make"):
+            await server.call_tool("create_project", {"name": "Old", "mod_id": "old", "mc_version": "1.19.2"})
+        created = str(await server.call_tool("create_project", {"name": "Space Mod", "mod_id": "space_mod",
+                                                                 "mc_version": "1.21.1", "loader": "neoforge"}))
+        assert "Created and opened" in created
+        info = str(await server.call_tool("project_info", {}))
+        assert "space_mod" in info and "com.example.space_mod" in info
+        with pytest.raises(Exception, match="already has files"):
+            await server.call_tool("create_project", {"name": "Gems", "mod_id": "gems"})
+
+    asyncio.run(run())
+    assert (tmp_path / "projects/space_mod/modstudio.json").exists()
+    assert str((tmp_path / "projects/space_mod").resolve()) in Settings.load().recent_projects[0]
+
+
 def test_m5_dialogs_open(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
@@ -148,3 +194,6 @@ def test_m5_dialogs_open(tmp_path, monkeypatch):
     assert any("Foo.java" in f.title for f in dialog.report.findings)
     ConnectAiDialog(ws).close()
     assert mcp_config(root)["mcpServers"]["minecraft-mod-studio"]["args"][-1] == str(root)
+    monkeypatch.setattr("sys.executable", r"C:\Studio\.venv\Scripts\pythonw.exe")
+    assert mcp_config(root)["mcpServers"]["minecraft-mod-studio"]["command"].endswith("python.exe")
+    assert not mcp_config(root)["mcpServers"]["minecraft-mod-studio"]["command"].endswith("pythonw.exe")

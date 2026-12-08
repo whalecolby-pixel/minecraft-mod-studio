@@ -1,9 +1,11 @@
-"""MCP server: lets Claude (or another AI client) work on one Mod Studio project.
+"""MCP server: lets Claude (or another AI client) work on Mod Studio projects.
 
-Run it with ``python -m modstudio.mcp_server --project <folder>``; the studio's
-AI > Connect dialog shows the exact config to paste into Claude Desktop or Claude Code.
+Run it with ``python -m modstudio.mcp_server`` (Claude can then list, open and create
+projects) or ``python -m modstudio.mcp_server --project <folder>`` (starts with that
+project open). The studio's AI > Connect dialog shows the exact config to paste into
+Claude Desktop or Claude Code.
 
-Tools read and change only that project folder: its elements, source files, build,
+Tools read and change only the open project folder: its elements, source files, build,
 logs and (when the test server runs) server commands.
 """
 
@@ -11,13 +13,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from modstudio.core import bbmodel, crash, jdk, launcher
+from modstudio.core import bbmodel, crash, jdk, launcher, version_resolver
 from modstudio.core.elements import (
     CREATIVE_TABS, RARITIES, RECIPE_TYPES, SOUNDS, TOOL_LEVELS, TOOLS, BlockElement, ElementError, ItemElement,
     RecipeElement, from_json,
@@ -25,8 +28,10 @@ from modstudio.core.elements import (
 from modstudio.core.designers import NODE_SPECS, TRIGGERS
 from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
-from modstudio.core.versions import LOADER_LABELS, required_java
-from modstudio.core.workspace import Workspace
+from modstudio.core.versions import (
+    KNOWN_RELEASES, LOADER_LABELS, LOADERS, OLDEST_SUPPORTED, loader_supports, required_java,
+)
+from modstudio.core.workspace import PROJECT_FILE, Project, Workspace
 
 LOG_DIR = ".modstudio/logs"
 EDITABLE_ROOTS = ("src", "elements", "build.gradle", "gradle.properties", "settings.gradle")
@@ -40,30 +45,108 @@ def _safe_path(root: Path, relative: str) -> Path:
     return path
 
 
-def create_server(project_root: Path) -> MCPServer:
-    root = project_root.resolve()
-    workspace = Workspace.open(root)
+def create_server(project_root: Path | None = None) -> MCPServer:
     settings = Settings.load()
+    state: dict = {"workspace": None}
+
+    def _ws() -> Workspace:
+        if state["workspace"] is None:
+            raise ToolError("No project is open. Call list_projects, then open_project, or create_project.")
+        return state["workspace"]
+
+    def _open(folder: Path) -> Workspace:
+        folder = folder.expanduser().resolve()
+        if not (folder / PROJECT_FILE).exists():
+            raise ToolError(f"{folder} is not a Mod Studio project (it has no {PROJECT_FILE}).")
+        state["workspace"] = Workspace.open(folder)
+        settings.add_recent(folder)
+        settings.save()
+        return state["workspace"]
+
+    if project_root is not None:
+        state["workspace"] = Workspace.open(project_root.resolve())
+
     server = MCPServer(
         name="minecraft-mod-studio",
         instructions=(
-            f"Tools for the Minecraft mod project '{workspace.project.name}' "
-            f"({LOADER_LABELS.get(workspace.project.loader, workspace.project.loader)}, Minecraft "
-            f"{workspace.project.mc_version}). Items and blocks are JSON elements: use save_item / save_block "
-            "rather than editing generated Java. Write custom Java only between protected-region markers. "
-            "After changes call build, then read_log('build') if it fails."
+            "Tools for Minecraft Mod Studio. Call project_info first: if no project is open, use list_projects and "
+            "open_project, or create_project for a new mod. Items and blocks are JSON elements: use save_item / "
+            "save_block rather than editing generated Java. Write custom Java only between protected-region "
+            "markers. After changes call build, then read_log('build') if it fails."
         ),
     )
 
+    @server.tool()
+    def list_projects() -> list[dict]:
+        """Mod Studio projects on this computer: the recently opened ones and those in the projects folder."""
+        found: dict[str, dict] = {}
+        folders = [Path(p) for p in settings.recent_projects]
+        default_root = Path(settings.default_workspace_root).expanduser()
+        if default_root.is_dir():
+            folders += sorted(p for p in default_root.iterdir() if p.is_dir())
+        for folder in folders:
+            key = str(folder.resolve())
+            if key in found or not (folder / PROJECT_FILE).exists():
+                continue
+            try:
+                p = Workspace.open(folder).project
+            except (OSError, ValueError, TypeError):
+                continue
+            found[key] = {"folder": key, "name": p.name, "mod_id": p.mod_id, "mc_version": p.mc_version,
+                          "loader": p.loader}
+        return list(found.values())
+
+    @server.tool()
+    def open_project(folder: str) -> str:
+        """Open a project by its folder (from list_projects); every other tool then works on it."""
+        p = _open(Path(folder)).project
+        return f"Opened {p.name} ({p.mod_id}, {LOADER_LABELS.get(p.loader, p.loader)} {p.mc_version})."
+
+    @server.tool(description=(
+        "Create a new mod project and open it. mod_id: lowercase_with_underscores (2-64 characters). "
+        f"loader: {', '.join(LOADERS)}. mc_version: a release such as {', '.join(KNOWN_RELEASES[-4:])} or 1.20.1 "
+        f"(oldest {OLDEST_SUPPORTED}). The folder defaults to <projects folder>/<mod_id>. Looks up loader "
+        "versions online and downloads Gradle, so it can take a minute. accept_eula: only true if the user "
+        "agreed to the Minecraft EULA (https://aka.ms/MinecraftEULA), which the test server needs."))
+    def create_project(name: str, mod_id: str, mc_version: str = "1.21.1", loader: str = "fabric",
+                       package: str = "", author: str = "", description: str = "", folder: str = "",
+                       accept_eula: bool = False) -> str:
+        if loader not in LOADERS:
+            raise ToolError(f"loader must be one of {', '.join(LOADERS)}.")
+        if not loader_supports(loader, mc_version):
+            raise ToolError(f"The studio cannot make {LOADER_LABELS.get(loader, loader)} mods for Minecraft "
+                            f"{mc_version}.")
+        project = Project(mod_id=mod_id, name=name, package=package or f"com.example.{mod_id}",
+                          mc_version=mc_version, loader=loader, authors=[author] if author else [],
+                          description=description)
+        problems = project.validate()
+        if problems:
+            raise ToolError(" ".join(problems))
+        target = (Path(folder) if folder else Path(settings.default_workspace_root) / mod_id).expanduser()
+        if target.exists() and any(target.iterdir()):
+            raise ToolError(f"{target} already has files in it. Pick another mod_id or folder.")
+        errors = version_resolver.ensure_versions(mc_version, loader)
+        if errors:
+            raise ToolError("Could not look up loader versions online: " + "; ".join(errors.values()))
+        existed = target.exists()
+        try:
+            workspace = Workspace.create(target, project, settings, accept_eula=accept_eula)
+        except Exception as exc:  # noqa: BLE001 - leave nothing half made, then report it
+            if not existed:
+                shutil.rmtree(target, ignore_errors=True)
+            raise ToolError(f"Could not create the project: {exc}") from exc
+        _open(workspace.root)
+        return f"Created and opened {name} in {workspace.root}. Call build to check it compiles."
+
     def regenerate() -> str:
         try:
-            report = workspace.regenerate(settings)
+            report = _ws().regenerate(settings)
         except ElementError as exc:
             raise ToolError(f"Saved, but the files could not be generated: {exc}") from exc
         return f"Regenerated: {len(report.written)} written, {len(report.unchanged)} unchanged, {len(report.removed)} removed."
 
     def _existing(name: str):
-        store = workspace.element_store
+        store = _ws().element_store
         if not store.path_for(name).exists():
             return None
         try:
@@ -72,10 +155,10 @@ def create_server(project_root: Path) -> MCPServer:
             return None
 
     def _save(element) -> None:
-        if workspace.project.imported:
+        if _ws().project.imported:
             raise ToolError("This is an imported mod: the studio's content editors only work in projects made in "
                             "the studio. Edit the mod's source files with write_file instead.")
-        store = workspace.element_store
+        store = _ws().element_store
         try:
             store.save(element, old_name=element.name if store.path_for(element.name).exists() else None)
         except ElementError as exc:
@@ -84,15 +167,18 @@ def create_server(project_root: Path) -> MCPServer:
     @server.tool()
     def project_info() -> dict:
         """Mod id, name, package, Minecraft version, loader, Java version and folder of the open project."""
-        p = workspace.project
+        if state["workspace"] is None:
+            return {"open": False, "hint": "No project is open: call list_projects and open_project, "
+                                           "or create_project."}
+        p = _ws().project
         return {"mod_id": p.mod_id, "name": p.name, "package": p.package, "mc_version": p.mc_version,
                 "loader": p.loader, "java": required_java(p.mc_version), "imported": p.imported,
-                "version": p.version, "folder": str(root), "main_class": f"{p.package}.{p.main_class}"}
+                "version": p.version, "folder": str(_ws().root), "main_class": f"{p.package}.{p.main_class}"}
 
     @server.tool()
     def list_elements() -> list[dict]:
         """Every item and block in the mod, as the studio stores them (elements/*.json)."""
-        return [e.to_json() for e in workspace.element_store.load_all()]
+        return [e.to_json() for e in _ws().element_store.load_all()]
 
     @server.tool(description=(
         "Create or update an item and regenerate the mod's code. name is the registry path "
@@ -103,7 +189,7 @@ def create_server(project_root: Path) -> MCPServer:
         element = ItemElement(name, display_name, creative_tab, stack_size=stack_size, rarity=rarity,
                               fire_resistant=fire_resistant, model_source=getattr(_existing(name), "model_source", ""))
         _save(element)
-        return f"Saved item {workspace.project.mod_id}:{name}. {regenerate()} New items need a game restart."
+        return f"Saved item {_ws().project.mod_id}:{name}. {regenerate()} New items need a game restart."
 
     @server.tool(description=(
         "Create or update a block (with its block item) and regenerate the mod's code. drops: self, item (drop_item with drop_min-drop_max, optional fortune and silk_touch) or nothing. "
@@ -120,7 +206,7 @@ def create_server(project_root: Path) -> MCPServer:
                                drop_max=drop_max, fortune=fortune, silk_touch=silk_touch,
                                model_source=getattr(old, "model_source", ""))
         _save(element)
-        return f"Saved block {workspace.project.mod_id}:{name}. {regenerate()} New blocks need a game restart."
+        return f"Saved block {_ws().project.mod_id}:{name}. {regenerate()} New blocks need a game restart."
 
     @server.tool(description=(
         "Create or update a recipe and regenerate. recipe_type: " + ", ".join(RECIPE_TYPES) + ". "
@@ -134,7 +220,7 @@ def create_server(project_root: Path) -> MCPServer:
                                 ingredients=ingredients or [], result=result, count=count, experience=experience,
                                 cooking_time=cooking_time)
         _save(element)
-        return f"Saved recipe {workspace.project.mod_id}:{name}. {regenerate()} Run /reload on a running server."
+        return f"Saved recipe {_ws().project.mod_id}:{name}. {regenerate()} Run /reload on a running server."
 
     @server.tool(description=(
         "Give an item or block a custom 3D shape from a Blockbench .bbmodel (embedded textures) or an exported "
@@ -144,7 +230,7 @@ def create_server(project_root: Path) -> MCPServer:
         if element is None or element.type not in ("item", "block"):
             raise ToolError(f"No item or block named {name!r}.")
         try:
-            bbmodel.import_model(Path(model_path), name, workspace.element_store.dir)
+            bbmodel.import_model(Path(model_path), name, _ws().element_store.dir)
         except bbmodel.ModelImportError as exc:
             raise ToolError(str(exc)) from exc
         element.model_source = str(Path(model_path).resolve())
@@ -177,7 +263,7 @@ def create_server(project_root: Path) -> MCPServer:
     @server.tool()
     def delete_element(name: str) -> str:
         """Delete an item or block by registry name and regenerate."""
-        workspace.element_store.delete(name)
+        _ws().element_store.delete(name)
         return f"Deleted {name}. {regenerate()}"
 
     @server.tool()
@@ -188,20 +274,20 @@ def create_server(project_root: Path) -> MCPServer:
     @server.tool()
     def list_files(folder: str = "src") -> list[str]:
         """Files under a project folder (relative paths), e.g. 'src' or 'elements'."""
-        base = _safe_path(root, folder)
-        return sorted(str(p.relative_to(root)) for p in base.rglob("*") if p.is_file())[:2000]
+        base = _safe_path(_ws().root, folder)
+        return sorted(str(p.relative_to(_ws().root)) for p in base.rglob("*") if p.is_file())[:2000]
 
     @server.tool()
     def read_file(path: str) -> str:
         """Read a text file in the project (relative path)."""
-        return _safe_path(root, path).read_text(encoding="utf-8", errors="replace")[:MAX_READ]
+        return _safe_path(_ws().root, path).read_text(encoding="utf-8", errors="replace")[:MAX_READ]
 
     @server.tool()
     def write_file(path: str, content: str) -> str:
         """Write a text file under src/, elements/ or the Gradle files. Generated files keep only text inside
         protected regions when the studio regenerates them."""
-        target = _safe_path(root, path)
-        relative = target.relative_to(root).as_posix()
+        target = _safe_path(_ws().root, path)
+        relative = target.relative_to(_ws().root).as_posix()
         if not any(relative == r or relative.startswith(r + "/") for r in EDITABLE_ROOTS):
             raise ToolError(f"Only these may be written: {', '.join(EDITABLE_ROOTS)}")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -213,15 +299,15 @@ def create_server(project_root: Path) -> MCPServer:
         """Run Gradle (default task: build) and return whether it worked plus the last 120 lines of output.
         The first build downloads Minecraft and can take several minutes."""
         try:
-            _major, java_home = jdk.ensure_java(settings, workspace.project.mc_version,
-                                                imported=workspace.project.imported)
+            _major, java_home = jdk.ensure_java(settings, _ws().project.mc_version,
+                                                imported=_ws().project.imported)
         except Exception as exc:  # noqa: BLE001 - e.g. Java could not be downloaded
             raise ToolError(str(exc)) from exc
-        argv = launcher.gradle_command(root, tasks.split(), settings, debug=False)
+        argv = launcher.gradle_command(_ws().root, tasks.split(), settings, debug=False)
         env = {**os.environ, "JAVA_HOME": str(java_home), "TERM": "dumb"}
-        result = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=3600)
+        result = subprocess.run(argv, cwd=_ws().root, env=env, capture_output=True, text=True, timeout=3600)
         output = result.stdout + result.stderr
-        log = root / LOG_DIR / "build.log"
+        log = _ws().root / LOG_DIR / "build.log"
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(output, encoding="utf-8")
         tail = "\n".join(output.splitlines()[-120:])
@@ -232,7 +318,7 @@ def create_server(project_root: Path) -> MCPServer:
         """Last lines of a console log: build, client1, client2 or server (written by the studio while it runs)."""
         if instance not in ("build", "client1", "client2", "server"):
             raise ToolError("instance must be build, client1, client2 or server")
-        path = root / LOG_DIR / f"{instance}.log"
+        path = _ws().root / LOG_DIR / f"{instance}.log"
         if not path.exists():
             return f"No {instance} log yet. Run it from the studio first."
         return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-max(1, lines):])
@@ -241,9 +327,9 @@ def create_server(project_root: Path) -> MCPServer:
     def explain_crash(instance: str = "client1") -> str:
         """The newest crash for an instance (client1, client2, server or build), with the studio's own diagnosis
         and an excerpt to read."""
-        log = root / LOG_DIR / f"{instance}.log"
+        log = _ws().root / LOG_DIR / f"{instance}.log"
         console = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
-        report = crash.load_crash(root, instance, console)
+        report = crash.load_crash(_ws().root, instance, console)
         if not report:
             return "No crash or error found for that instance."
         return f"Source: {report.source}\n\nDiagnosis:\n{report.summary}\n\nExcerpt:\n{crash.excerpt(report.text)}"
@@ -262,9 +348,9 @@ def create_server(project_root: Path) -> MCPServer:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Minecraft Mod Studio MCP server")
-    parser.add_argument("--project", required=True, help="the mod project folder (holds modstudio.json)")
+    parser.add_argument("--project", help="a mod project folder to open at start (holds modstudio.json)")
     args = parser.parse_args()
-    create_server(Path(args.project)).run("stdio")
+    create_server(Path(args.project) if args.project else None).run("stdio")
 
 
 if __name__ == "__main__":
