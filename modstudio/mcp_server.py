@@ -25,7 +25,9 @@ from modstudio.core.elements import (
     CREATIVE_TABS, RARITIES, RECIPE_TYPES, SOUNDS, TOOL_LEVELS, TOOLS, BlockElement, ElementError, ItemElement,
     RecipeElement, from_json,
 )
-from modstudio.core.designers import NODE_SPECS, TRIGGERS
+from modstudio.core import code_content
+from modstudio.core.code_content import BlockEntityElement
+from modstudio.core.designers import FIELD_TYPES, NODE_SPECS, TRIGGERS
 from modstudio.core.rcon import RconClient
 from modstudio.core.settings import Settings
 from modstudio.core.versions import (
@@ -52,13 +54,24 @@ def create_server(project_root: Path | None = None) -> MCPServer:
     def _ws() -> Workspace:
         if state["workspace"] is None:
             raise ToolError("No project is open. Call list_projects, then open_project, or create_project.")
-        return state["workspace"]
+        workspace = state["workspace"]
+        # The studio window may have changed the project file (e.g. creative tabs): read it again.
+        try:
+            stamp = (workspace.root / PROJECT_FILE).stat().st_mtime_ns
+        except OSError:
+            stamp = None
+        if stamp != state.get("stamp"):
+            if state.get("stamp") is not None and stamp is not None:
+                workspace = state["workspace"] = Workspace.open(workspace.root)
+            state["stamp"] = stamp
+        return workspace
 
     def _open(folder: Path) -> Workspace:
         folder = folder.expanduser().resolve()
         if not (folder / PROJECT_FILE).exists():
             raise ToolError(f"{folder} is not a Mod Studio project (it has no {PROJECT_FILE}).")
         state["workspace"] = Workspace.open(folder)
+        state["stamp"] = None
         settings.add_recent(folder)
         settings.save()
         return state["workspace"]
@@ -72,7 +85,14 @@ def create_server(project_root: Path | None = None) -> MCPServer:
             "Tools for Minecraft Mod Studio. Call project_info first: if no project is open, use list_projects and "
             "open_project, or create_project for a new mod. Items and blocks are JSON elements: use save_item / "
             "save_block rather than editing generated Java. Write custom Java only between protected-region "
-            "markers. After changes call build, then read_log('build') if it fails."
+            "markers. Hand-written classes: give save_block / save_item a java_class (constructor taking the "
+            "Properties), or set 'custom = new MyBlock(...)' in ModContent's create-<name> protected region; the "
+            "studio then registers your object under the element's name. Block entities: save_block_entity. "
+            "Items and blocks your own code registers show up in list_elements as made_in_code; put them in "
+            "creative tabs with set_code_tab. Names for things made in code go in set_lang_names "
+            "(elements/lang/<language>.json), never in the generated lang files. The studio never removes or "
+            "overwrites a file someone wrote or changed by hand. After changes call build, then "
+            "read_log('build') if it fails."
         ),
     )
 
@@ -143,7 +163,13 @@ def create_server(project_root: Path | None = None) -> MCPServer:
             report = _ws().regenerate(settings)
         except ElementError as exc:
             raise ToolError(f"Saved, but the files could not be generated: {exc}") from exc
-        return f"Regenerated: {len(report.written)} written, {len(report.unchanged)} unchanged, {len(report.removed)} removed."
+        text = (f"Regenerated: {len(report.written)} written, {len(report.unchanged)} unchanged, "
+                f"{len(report.removed)} removed.")
+        if report.kept:
+            kept = sorted({p.relative_to(_ws().root).as_posix() for p in report.kept})
+            text += (" Left alone because they were written or changed by hand (delete one to let the studio "
+                     "write it again): " + ", ".join(kept[:20]) + (" ..." if len(kept) > 20 else "") + ".")
+        return text
 
     def _existing(name: str):
         store = _ws().element_store
@@ -175,36 +201,113 @@ def create_server(project_root: Path | None = None) -> MCPServer:
                 "loader": p.loader, "java": required_java(p.mc_version), "imported": p.imported,
                 "version": p.version, "folder": str(_ws().root), "main_class": f"{p.package}.{p.main_class}"}
 
+    def _code_entries() -> list:
+        ws = _ws()
+        names = {e.name for e in ws.element_store.load_all()}
+        return code_content.scan_code_entries(ws.root, ws.project.mod_id, names)
+
     @server.tool()
     def list_elements() -> list[dict]:
-        """Every item and block in the mod, as the studio stores them (elements/*.json)."""
-        return [e.to_json() for e in _ws().element_store.load_all()]
+        """Every element in the mod as the studio stores it (elements/*.json), then the items and blocks the mod's
+        own code adds (made_in_code: true, read-only; creative_tab is the one set with set_code_tab)."""
+        ws = _ws()
+        result = [e.to_json() for e in ws.element_store.load_all()]
+        for thing in _code_entries():
+            result.append({"type": thing.type, "name": thing.name, "display_name": thing.display_name,
+                           "made_in_code": True, "creative_tab": ws.project.code_tabs.get(thing.name, ""),
+                           "files": [p.relative_to(ws.root).as_posix() for p in thing.files
+                                     if ws.root in p.parents]})
+        return result
+
+    @server.tool(description=(
+        "Put an item or block made in your own code (not in the studio) into a creative tab, or take it out with "
+        f"creative_tab ''. Tabs: {', '.join(CREATIVE_TABS)}. The studio looks the item up by name when the tab "
+        "is built, so it must be registered by then."))
+    def set_code_tab(name: str, creative_tab: str) -> str:
+        ws = _ws()
+        if creative_tab and creative_tab not in CREATIVE_TABS:
+            raise ToolError(f"creative_tab must be one of {', '.join(CREATIVE_TABS)} (or '' to remove).")
+        if not code_content.NAME_RE.match(name):
+            raise ToolError("name is the item's registry name, e.g. network_wrench.")
+        if ws.element_store.path_for(name).exists():
+            raise ToolError(f"{name} is made in the studio: use save_item / save_block to change its tab.")
+        if creative_tab:
+            ws.project.code_tabs[name] = creative_tab
+        else:
+            ws.project.code_tabs.pop(name, None)
+        ws.save()
+        return f"{name}: {'tab ' + creative_tab if creative_tab else 'no tab'}. {regenerate()}"
+
+    @server.tool(description=(
+        "Add or change names in the mod's language files that the studio keeps (elements/lang/<language>.json), "
+        "e.g. {'block.<mod_id>.cd_console': 'C&D Console'}. They are merged into the generated lang file and win "
+        "over the studio's own names. An empty text removes a name."))
+    def set_lang_names(names: dict[str, str], language: str = "en_us") -> str:
+        ws = _ws()
+        if not code_content.PATH_RE.match(language):
+            raise ToolError("language is a Minecraft language code such as en_us or de_de.")
+        values = code_content.read_overlay(ws.elements_dir, language)
+        for key, text in names.items():
+            if text.strip():
+                values[key] = text
+            else:
+                values.pop(key, None)
+        code_content.write_overlay(ws.elements_dir, language, values)
+        return f"{len(values)} hand-written names in elements/lang/{language}.json. {regenerate()}"
+
+    @server.tool(description=(
+        "Create or update a block entity type and regenerate. java_class: your BlockEntity class with a "
+        "(BlockPos, BlockState) constructor, as 'CableBlockEntity' (mod package), '.core.CableBlockEntity' or a full "
+        "name. blocks: this mod's block names that carry it (studio blocks or ones registered in your code). "
+        "registry_name: the id, if it should differ from name. The type is ModContent.<NAME> (on Fabric set "
+        "after your on-initialize code runs; on NeoForge/Forge a DeferredHolder/RegistryObject: call .get())."))
+    def save_block_entity(name: str, java_class: str, blocks: list[str], registry_name: str = "",
+                          display_name: str = "") -> str:
+        element = BlockEntityElement(name, display_name, java_class=java_class, blocks=list(blocks),
+                                     registry_name=registry_name)
+        old = _existing(name)
+        if old is not None and old.type != "block_entity":
+            raise ToolError(f"{name!r} is already a {old.type}; pick another name.")
+        _save(element)
+        return f"Saved block entity {_ws().project.mod_id}:{element.registry_id}. {regenerate()}"
 
     @server.tool(description=(
         "Create or update an item and regenerate the mod's code. name is the registry path "
         f"(lowercase_with_underscores). creative_tab: one of {', '.join(CREATIVE_TABS)}. "
-        f"rarity: one of {', '.join(RARITIES)}. stack_size 1-99."))
+        f"rarity: one of {', '.join(RARITIES)}. stack_size 1-99. java_class: optional Item subclass of yours "
+        "('NetworkWrenchItem' in the mod package, '.core.NetworkWrenchItem', or a full name) with a constructor "
+        "taking Item.Properties; for other constructors leave it empty and set custom in ModContent's "
+        "create-<name> protected region."))
     def save_item(name: str, display_name: str, creative_tab: str = "mod", stack_size: int = 64,
-                  rarity: str = "common", fire_resistant: bool = False) -> str:
-        element = ItemElement(name, display_name, creative_tab, stack_size=stack_size, rarity=rarity,
-                              fire_resistant=fire_resistant, model_source=getattr(_existing(name), "model_source", ""))
+                  rarity: str = "common", fire_resistant: bool = False, java_class: str = "") -> str:
+        old = _existing(name)
+        base = old.to_json() if old is not None and old.type == "item" else {}
+        element = ItemElement(**{**{k: v for k, v in base.items() if k != "type"}, "name": name,
+                                 "display_name": display_name, "creative_tab": creative_tab,
+                                 "stack_size": stack_size, "rarity": rarity, "fire_resistant": fire_resistant,
+                                 "java_class": java_class})
         _save(element)
         return f"Saved item {_ws().project.mod_id}:{name}. {regenerate()} New items need a game restart."
 
     @server.tool(description=(
         "Create or update a block (with its block item) and regenerate the mod's code. drops: self, item (drop_item with drop_min-drop_max, optional fortune and silk_touch) or nothing. "
         f"sound: {', '.join(SOUNDS)}. tool: {', '.join(TOOLS)}. tool_level: {', '.join(TOOL_LEVELS)}. "
-        f"creative_tab: {', '.join(CREATIVE_TABS)}. Stone is hardness 1.5, resistance 6. light_level 0-15."))
+        f"creative_tab: {', '.join(CREATIVE_TABS)}. Stone is hardness 1.5, resistance 6. light_level 0-15. "
+        "java_class: optional Block subclass of yours ('CableBlock' in the mod package, '.core.CableBlock', or a "
+        "full name) with a constructor taking BlockBehaviour.Properties; for other constructors leave it empty "
+        "and set custom in ModContent's create-<name> protected region. The studio registers it (and its "
+        "BlockItem) under name, so do not register it again in your code."))
     def save_block(name: str, display_name: str, creative_tab: str = "mod", hardness: float = 1.5,
                    resistance: float = 6.0, sound: str = "stone", tool: str = "pickaxe", tool_level: str = "any",
                    requires_tool: bool = True, light_level: int = 0, drops: str = "self", drop_item: str = "",
-                   drop_min: int = 1, drop_max: int = 1, fortune: bool = False, silk_touch: bool = True) -> str:
+                   drop_min: int = 1, drop_max: int = 1, fortune: bool = False, silk_touch: bool = True,
+                   java_class: str = "") -> str:
         old = _existing(name)
         element = BlockElement(name, display_name, creative_tab, hardness=hardness, resistance=resistance,
                                sound=sound, tool=tool, tool_level=tool_level, requires_tool=requires_tool,
                                light_level=light_level, drops=drops, drop_item=drop_item, drop_min=drop_min,
                                drop_max=drop_max, fortune=fortune, silk_touch=silk_touch,
-                               model_source=getattr(old, "model_source", ""))
+                               model_source=getattr(old, "model_source", ""), java_class=java_class)
         _save(element)
         return f"Saved block {_ws().project.mod_id}:{name}. {regenerate()} New blocks need a game restart."
 
@@ -243,8 +346,11 @@ def create_server(project_root: Path | None = None) -> MCPServer:
         "[{id, kind, params}] with one kind 'trigger' node; links [[from_id, 'next'|'yes'|'no', to_id]]; node "
         "kinds and params: " + "; ".join(f"{k}({', '.join(p[0] for p in spec[2])})" for k, spec in NODE_SPECS.items())
         + "), 'screen' (title, width, height, widgets [{type: label|button|box, x, y, w, h, text, color, action: "
-        "close|command|screen, value}]), 'packet' (direction to_server|to_client, fields [{name, type: "
-        "int|float|bool|string|blockpos}]), 'mixin' (target_class, method, returns, at HEAD|RETURN|TAIL, "
+        "close|command|screen, value}]), 'packet' (direction to_server|to_client, 1-6 fields [{name, type: "
+        + "|".join(FIELD_TYPES) + "}]; nbt carries any data as a CompoundTag; the receiver is the protected region "
+        "receive-<name> in ModNetwork, or in client/ModClient for to_client packets on Fabric; send with "
+        "ModNetwork.send(player, payload) / ModClient.send(payload)), 'block_entity' (java_class, blocks, "
+        "registry_name), 'mixin' (target_class, method, returns, at HEAD|RETURN|TAIL, "
         "cancellable, side, log_message), 'ore' (block, deepslate_block, vein_size, veins_per_chunk, min_y, max_y, "
         "dimension), as well as item, block and recipe. Read elements/ files for examples."))
     def save_element(element: dict) -> str:
@@ -262,7 +368,10 @@ def create_server(project_root: Path | None = None) -> MCPServer:
 
     @server.tool()
     def delete_element(name: str) -> str:
-        """Delete an item or block by registry name and regenerate."""
+        """Delete an element by name and regenerate. Only files the studio made for it are removed: files someone
+        wrote or edited by hand stay."""
+        if not _ws().element_store.path_for(name).exists():
+            raise ToolError(f"There is no element named {name!r} (things made in code are not elements).")
         _ws().element_store.delete(name)
         return f"Deleted {name}. {regenerate()}"
 

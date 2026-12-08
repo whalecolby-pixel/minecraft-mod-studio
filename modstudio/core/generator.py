@@ -18,6 +18,7 @@ import json
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
@@ -30,6 +31,8 @@ class RenderReport:
     written: list[Path] = field(default_factory=list)
     unchanged: list[Path] = field(default_factory=list)
     removed: list[Path] = field(default_factory=list)
+    # Files the studio left alone: written by hand, or changed by hand since the studio wrote them.
+    kept: list[Path] = field(default_factory=list)
 
     @property
     def produced(self) -> list[Path]:
@@ -40,6 +43,7 @@ class RenderReport:
         self.written += other.written
         self.unchanged += other.unchanged
         self.removed += other.removed
+        self.kept += other.kept
 
 
 def _environment(templates_dir: Path) -> Environment:
@@ -107,13 +111,19 @@ def render_pack(pack: str, context: dict, target: Path, templates_dir: Path = TE
     return _render_sources(sources, templates_dir, context, target)
 
 
-def render_element(pack: str, kind: str, context: dict, target: Path, templates_dir: Path = TEMPLATES_DIR) -> RenderReport:
+# guard(destination, has_regions) -> False leaves an existing file alone (it is reported as kept).
+Guard = Callable[[Path, bool], bool]
+
+
+def render_element(pack: str, kind: str, context: dict, target: Path, templates_dir: Path = TEMPLATES_DIR,
+                   guard: Guard | None = None) -> RenderReport:
     """Render every layer's ``_<kind>/`` folder for one element. ``context`` must hold ``el``."""
     sources = _collect(pack_layers(pack, templates_dir), f"_{kind}")
-    return _render_sources(sources, templates_dir, context, target)
+    return _render_sources(sources, templates_dir, context, target, guard)
 
 
-def _render_sources(sources: dict[str, Path], templates_dir: Path, context: dict, target: Path) -> RenderReport:
+def _render_sources(sources: dict[str, Path], templates_dir: Path, context: dict, target: Path,
+                    guard: Guard | None = None) -> RenderReport:
     env = _environment(templates_dir)
     report = RenderReport()
     rendered_paths: dict[str, tuple[Path, bool]] = {}
@@ -128,6 +138,9 @@ def _render_sources(sources: dict[str, Path], templates_dir: Path, context: dict
         if is_template:
             template_name = source.relative_to(templates_dir).as_posix()
             text = env.get_template(template_name).render(**context)
+            if guard is not None and destination.exists() and not guard(destination, "<protected-region" in text):
+                report.kept.append(destination)
+                continue
             if not text.strip():
                 if destination.exists():
                     destination.unlink()
@@ -141,6 +154,9 @@ def _render_sources(sources: dict[str, Path], templates_dir: Path, context: dict
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text(text, encoding="utf-8", newline="\n")
         else:
+            if guard is not None and destination.exists() and not guard(destination, False):
+                report.kept.append(destination)
+                continue
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
         report.written.append(destination)

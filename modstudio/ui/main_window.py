@@ -14,7 +14,7 @@ from typing import Callable
 from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QInputDialog, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QWidget,
+    QApplication, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QWidget,
 )
 
 from modstudio import __version__
@@ -33,7 +33,9 @@ from modstudio.ui.ai_dialogs import ConnectAiDialog, CrashDialog
 from modstudio.ui.background import run_in_background
 from modstudio.ui.data_dialogs import RecipeDialog, SoundDialog
 from modstudio.ui.code_editor import CodePage
-from modstudio.ui.designer_dialogs import MixinDialog, OreDialog, PacketDialog
+from modstudio.ui.designer_dialogs import (
+    BlockEntityDialog, CodeEntryDialog, MixinDialog, OreDialog, PacketDialog,
+)
 from modstudio.ui.element_dialog import ElementDialog
 from modstudio.ui.config_dialog import ConfigDialog
 from modstudio.ui.event_editor import EventEditor
@@ -89,6 +91,14 @@ class MainWindow(QMainWindow):
         self._model_timer.setSingleShot(True)
         self._model_timer.setInterval(600)
         self._model_timer.timeout.connect(self._reimport_models)
+
+        # Live refresh: another program (Claude through the connector, an editor, git) may change the
+        # project's files; look every couple of seconds and reload what changed.
+        self._disk_stamp: tuple | None = None
+        self._disk_timer = QTimer(self)
+        self._disk_timer.setInterval(2000)
+        self._disk_timer.timeout.connect(self._check_disk)
+        self._disk_timer.start()
 
         self._refresh_home()
         self._update_enabled()
@@ -362,6 +372,14 @@ class MainWindow(QMainWindow):
             return False
         if not (self.workspace.root / "gradle" / "wrapper" / "gradle-wrapper.jar").exists():
             self._install_wrapper(self.workspace)
+        if report.kept:
+            names = sorted({p.name for p in report.kept})
+            self.consoles.append("build", "[studio] Left alone because you wrote or changed them by hand (delete one "
+                                          "to let the studio write it again): " + ", ".join(
+                                              str(p.relative_to(self.workspace.root)) for p in report.kept) + "\n")
+            if not quiet:
+                self.toast(f"Kept {len(names)} file(s) you changed by hand.", "info")
+        self._disk_stamp = self._disk_signature()
         if not quiet:
             self.toast(f"Project files rebuilt ({len(report.written)} updated). Your own code was kept.", "success")
         return True
@@ -591,6 +609,45 @@ class MainWindow(QMainWindow):
             "<p><b>4. Share</b>: Make a release to get the .jar file for your friends' mods folder.</p>"
             "<p>Shortcuts: F5 Play · Ctrl+N new mod · Ctrl+1-4 switch pages.</p>")
 
+    # ============================================================ live refresh
+    def _disk_signature(self) -> tuple | None:
+        """Sizes and times of the files that decide what the My Mod page shows."""
+        if not self.workspace:
+            return None
+        root = self.workspace.root
+        stamps = []
+        folders = [root / "elements", root / "src" / "main" / "resources" / "assets" / self.workspace.project.mod_id]
+        for path in [root / PROJECT_FILE] + [p for folder in folders if folder.is_dir()
+                                              for p in folder.rglob("*.json")]:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            stamps.append((str(path), info.st_mtime_ns, info.st_size))
+        return tuple(sorted(stamps))
+
+    def _check_disk(self) -> None:
+        """Reload the project when its files changed on disk (not while a dialog is open)."""
+        if not self.workspace or QApplication.activeModalWidget() is not None:
+            return
+        if hasattr(self, "code") and hasattr(self.code, "refresh_open_files"):
+            self.code.refresh_open_files()
+        stamp = self._disk_signature()
+        if self._disk_stamp is None:
+            self._disk_stamp = stamp
+            return
+        if stamp == self._disk_stamp:
+            return
+        self._disk_stamp = stamp
+        try:
+            fresh = Workspace.open(self.workspace.root)
+        except (OSError, ValueError, TypeError):
+            return
+        self.workspace.project = fresh.project
+        selected = self._selected_element()
+        self._refresh_elements(select=selected.name if selected else None)
+        self._refresh_home()
+
     # ============================================================ elements
     def _thumbnails(self, elements: list[Element]) -> dict:
         store = self.workspace.element_store
@@ -620,11 +677,17 @@ class MainWindow(QMainWindow):
                 elements = imported_content.scan(self.workspace.root, self.workspace.project.mod_id)
             else:
                 elements = self.workspace.element_store.load_all()
+                from modstudio.core.code_content import scan_code_entries
+
+                elements += scan_code_entries(self.workspace.root, self.workspace.project.mod_id,
+                                              {e.name for e in elements})
         except (ElementError, OSError) as exc:
             self.consoles.append("build", f"[studio] {exc}\n")
             elements = []
         order = {kind: i for i, kind in enumerate(KINDS)}
-        elements.sort(key=lambda e: (order.get(e.type, 99), (e.display_name or e.name).lower()))
+        elements.sort(key=lambda e: (order.get(e.type, 99), getattr(e, "is_code", False),
+                                     (e.display_name or e.name).lower()))
+        self._disk_stamp = self._disk_signature()
         self.content.set_elements(elements, self._thumbnails(elements), select, self.workspace.project.imported)
         self._watch_models(elements)
         self._update_banner(elements)
@@ -665,8 +728,9 @@ class MainWindow(QMainWindow):
         menu.addAction("Edit", self.edit_element)
         if self.btn_give.isEnabled():
             menu.addAction("Try in game", self.give_element)
-        menu.addSeparator()
-        menu.addAction("Delete", self.delete_element)
+        if not getattr(item.data(Qt.UserRole), "is_code", False):
+            menu.addSeparator()
+            menu.addAction("Delete", self.delete_element)
         menu.exec(self.elements_list.viewport().mapToGlobal(pos))
 
     def _watch_models(self, elements: list[Element]) -> None:
@@ -718,7 +782,7 @@ class MainWindow(QMainWindow):
         for kind in unsupported_kinds(p):
             reasons[kind] = (f"Not available for {p.loader.capitalize()} on Minecraft {p.mc_version} yet."
                              if kind != "packet" or p.loader == "forge"
-                             else "Needs Minecraft 1.20.5 or newer.")
+                             else "Needs Fabric, or Minecraft 1.20.5 or newer.")
         return reasons
 
     def add_dialog(self) -> None:
@@ -761,10 +825,34 @@ class MainWindow(QMainWindow):
         element = self._selected_element()
         if not (self.workspace and element):
             return
-        if isinstance(element, imported_content.FoundThing):
+        if getattr(element, "is_code", False):
+            self._edit_code_entry(element)
+        elif isinstance(element, imported_content.FoundThing):
             self._edit_imported(element)
         else:
             self._open_element_dialog(element.type, element)
+
+    def _edit_code_entry(self, thing: imported_content.FoundThing) -> None:
+        """Things made in the mod's own code: read-only, but they can go into a creative tab."""
+        project = self.workspace.project
+        dialog = CodeEntryDialog(thing, project.code_tabs.get(thing.name, ""), self.workspace.root, self)
+        result = dialog.exec()
+        if dialog.open_path is not None:
+            self.open_code(dialog.open_path)
+            return
+        if result != QDialog.Accepted:
+            return
+        tab = dialog.chosen_tab
+        if tab == project.code_tabs.get(thing.name, ""):
+            return
+        if tab:
+            project.code_tabs[thing.name] = tab
+        else:
+            project.code_tabs.pop(thing.name, None)
+        self.workspace.save()
+        if self.regenerate(quiet=True):
+            self.toast(f"{thing.display_name}: creative tab saved. Restart the game to see it.", "success")
+        self._refresh_elements(select=thing.name)
 
     # ------------------------------------------------------- imported mods
     def open_code(self, path: Path, line: int | None = None) -> None:
@@ -888,6 +976,21 @@ class MainWindow(QMainWindow):
             hint = {"biome": "Put it in a dimension to visit it (Add > Dimension).",
                     "dimension": "Restart the game, then press Try in game to go there.",
                     "structure": "Press Reload textures & recipes, then Try in game to place one."}[kind]
+        elif kind == "block_entity":
+            from modstudio.core.code_content import scan_code_entries
+
+            try:
+                existing = store.load_all()
+            except ElementError:
+                existing = []
+            blocks = [(e.name, f"{e.display_name} ({e.name})") for e in existing if e.type == "block"]
+            blocks += [(t.name, f"{t.display_name} ({t.name}, made in code)") for t in scan_code_entries(
+                self.workspace.root, self.workspace.project.mod_id, {e.name for e in existing}) if t.type == "block"]
+            dialog = BlockEntityDialog(store, blocks, element, self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            saved = dialog.element()
+            hint = f"Its type is ModContent.{saved.name.upper()}. Restart the game to use it."
         elif kind in ("event", "screen", "packet", "mixin", "ore", "config"):
             try:
                 existing = store.load_all()
@@ -944,6 +1047,9 @@ class MainWindow(QMainWindow):
     def delete_element(self) -> None:
         element = self._selected_element()
         if not (self.workspace and element):
+            return
+        if getattr(element, "is_code", False):
+            self.toast(f"{element.display_name} is made in your own code: remove it there (Code page).", "info")
             return
         if not self._confirm("Delete", f"Delete {element.display_name or element.name}? "
                                        "(Save points on the Test page can bring it back.)"):

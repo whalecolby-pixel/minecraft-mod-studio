@@ -464,6 +464,24 @@ class CodePage(QWidget):
         widget.deleteLater()
         self._update_state()
 
+    def refresh_open_files(self) -> None:
+        """Reload open files that another program changed on disk (unless they have unsaved edits here)."""
+        for i in range(self.tabs.count()):
+            widget = self.tabs.widget(i)
+            path = Path(getattr(widget, "path", "") or "")
+            try:
+                stamp = path.stat().st_mtime_ns
+            except OSError:
+                continue
+            seen = getattr(widget, "_disk_mtime", None)
+            widget._disk_mtime = stamp
+            if seen is not None and seen != stamp:
+                if isinstance(widget, CodeEditor):
+                    if widget.document().isModified() or path.read_text(
+                            encoding="utf-8", errors="replace") == widget.toPlainText():
+                        continue
+                self.reload_file(path)
+
     def reload_file(self, path: Path) -> None:
         """Show a file the studio just changed (if it is open and has no unsaved edits)."""
         for i in range(self.tabs.count()):

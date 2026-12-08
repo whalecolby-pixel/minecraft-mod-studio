@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass, field
@@ -12,7 +13,7 @@ from modstudio.core import bbmodel
 from modstudio.core import item_java
 from modstudio.core.elements import (
     BlockElement, Element, ElementError, ElementStore, ItemElement, RecipeElement, SoundElement, default_texture,
-    placeholder_png,
+    placeholder_png, resolve_class,
 )
 from modstudio.core.generator import RenderReport, pack_manifest, pack_name, render_element, render_pack
 from modstudio.core.settings import Settings
@@ -49,6 +50,8 @@ class Project:
     # Publishing: the Modrinth project id/slug and CurseForge project id this mod uploads to.
     modrinth_project: str = ""
     curseforge_project: str = ""
+    # Items and blocks made in your own code, put into creative tabs by the studio: name -> tab.
+    code_tabs: dict = field(default_factory=dict)
 
     @property
     def main_class(self) -> str:
@@ -71,22 +74,34 @@ class Project:
         return problems
 
 
-def element_context(elements: list[Element]) -> dict:
+def element_context(elements: list[Element], project: "Project | None" = None) -> dict:
     """Template variables for the element lists (sorted by name, blocks before items in tabs)."""
+    from modstudio.core.code_content import block_refs, code_tab_refs
+
     items = [e for e in elements if isinstance(e, ItemElement)]
     blocks = [e for e in elements if isinstance(e, BlockElement)]
     for block in blocks:
         block.hardness, block.resistance = float(block.hardness), float(block.resistance)
     ordered = blocks + items
-    vanilla_tabs: dict[str, list[Element]] = {}
-    for element in ordered:
+    studio_names = {e.name for e in ordered}
+    code_refs = [r for r in code_tab_refs(project.code_tabs if project else {}) if r.name not in studio_names]
+    tab_members = ordered + code_refs
+    vanilla_tabs: dict[str, list] = {}
+    for element in tab_members:
         if element.creative_tab != "mod":
             vanilla_tabs.setdefault(element.creative_tab, []).append(element)
+    package = project.package if project else ""
+    block_entities = [e for e in elements if e.type == "block_entity"]
+    mod_id = project.mod_id if project else ""
     return {
         "elements": ordered,
         "items": items,
         "blocks": blocks,
-        "mod_tab_elements": [e for e in ordered if e.creative_tab == "mod"],
+        "mod_tab_elements": [e for e in tab_members if e.creative_tab == "mod"],
+        "code_tab_refs": code_refs,
+        "block_entities": block_entities,
+        "be_blocks": {e.name: block_refs(e, {b.name for b in blocks}, mod_id) for e in block_entities},
+        "java_cls": lambda element: resolve_class(getattr(element, "java_class", ""), package),
         "vanilla_tabs": vanilla_tabs,
         "recipes": [e for e in elements if isinstance(e, RecipeElement)],
         "sounds": [e for e in elements if isinstance(e, SoundElement)],
@@ -105,7 +120,7 @@ def template_context(project: Project, settings: Settings, elements: list[Elemen
     versions = get_loader_versions(project.mc_version, project.loader)
     lv = {**versions.values, **project.loader_versions}
     return {
-        **element_context(elements or []),
+        **element_context(elements or [], project),
         "project": project,
         "mod_id": project.mod_id,
         "mod_name": project.name,
@@ -135,7 +150,8 @@ def unsupported_kinds(project: "Project") -> set[str]:
     """Element types this project's loader and Minecraft version cannot generate."""
     pack = pack_name(project.loader, mcversions.is_unobfuscated(project.mc_version))
     kinds = set(pack_manifest(pack).get("unsupported", []))
-    if not mcversions.features(project.mc_version)["payloads"]:
+    # Before 1.20.5 packets are plain byte buffers; the studio writes those for Fabric only.
+    if not mcversions.features(project.mc_version)["payloads"] and project.loader not in ("fabric", "quilt"):
         kinds.add("packet")
     return kinds
 
@@ -197,11 +213,86 @@ def check_pack_support(pack: str, elements: list[Element], project: Project) -> 
         raise ElementError("\n".join(problems))
 
 
+def check_code_refs(elements: list[Element]) -> None:
+    """Block entities must not share a registry id."""
+    seen: dict[str, str] = {}
+    problems = []
+    for element in elements:
+        if element.type == "block_entity":
+            other = seen.setdefault(element.registry_id, element.name)
+            if other != element.name:
+                problems.append(f"{element.name}.json: {other}.json already uses the id {element.registry_id!r}.")
+    if problems:
+        raise ElementError("\n".join(problems))
+
+
 def _copy_if_changed(data: bytes, destination: Path) -> Path:
     if not destination.exists() or destination.read_bytes() != data:
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
     return destination
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha1(path.read_bytes()).hexdigest()
+
+
+class Manifest:
+    """The files the studio wrote last time, with a hash of each as it wrote it.
+
+    Format 2 (``{"version": 2, "files": {path: sha1}}``) lets the studio tell its own files from files
+    someone wrote or changed by hand: those are never overwritten for an element, and never removed.
+    Format 1 (a plain list) has no hashes: its files count as the studio's.
+    """
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.path = root / GENERATED_MANIFEST
+        self.exists = self.path.exists()
+        self.files: dict[str, str | None] = {}
+        if self.exists:
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+            except ValueError:
+                data = []
+            if isinstance(data, list):
+                self.files = {str(rel): None for rel in data}
+            elif isinstance(data, dict):
+                self.files = {str(k): v for k, v in (data.get("files") or {}).items()}
+
+    def rel(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix()
+
+    def is_studio_file(self, path: Path) -> bool:
+        """True when the studio wrote ``path`` and nobody changed it since (or there is no record to tell)."""
+        if not self.exists:
+            return True
+        rel = self.rel(path)
+        if rel not in self.files:
+            return False
+        recorded = self.files[rel]
+        return recorded is None or (path.is_file() and _sha(path) == recorded)
+
+    def element_guard(self, path: Path, has_regions: bool) -> bool:
+        """May the studio rewrite this element file? Not if it was written or edited by hand.
+
+        Files with protected regions are always rewritten (the regions keep what was written in them).
+        """
+        if not self.exists:
+            return True
+        rel = self.rel(path)
+        if rel not in self.files:
+            return False
+        return has_regions or self.is_studio_file(path)
+
+    def save(self, owned: list[Path]) -> None:
+        files = {}
+        for path in owned:
+            if path.is_file():
+                files[self.rel(path)] = _sha(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({"version": 2, "files": dict(sorted(files.items()))}, indent=1) + "\n",
+                             encoding="utf-8")
 
 
 class Workspace:
@@ -285,6 +376,7 @@ class Workspace:
         context = template_context(self.project, settings, elements)
         pack = pack_name(self.project.loader, context["unobfuscated"])
         check_pack_support(pack, elements, self.project)
+        check_code_refs(elements)
         models = context["custom_models"]
         for element in elements:
             if element.custom_model:
@@ -292,65 +384,100 @@ class Workspace:
                 folder = "block" if element.type == "block" else "item"
                 models[element.name] = json.dumps(
                     bbmodel.resolve_textures(model, self.project.mod_id, folder), indent=2)
+        manifest = Manifest(self.root)
+        lang_dir = self.root / "src/main/resources/assets" / self.project.mod_id / "lang"
+        en_us = self._lang_en_us(context, elements, lang_dir)
+        context["en_us_json"] = json.dumps(en_us, indent=2, ensure_ascii=False) + "\n"
         report = render_pack(pack, context, self.root)
         # Pack files are owned too, so switching loader or version removes files the old pack wrote.
         owned: list[Path] = list(report.produced)
+        guard = manifest.element_guard
         for element in elements:
-            element_report = render_element(pack, element.type, {**context, "el": element}, self.root)
+            element_report = render_element(pack, element.type, {**context, "el": element}, self.root, guard=guard)
             report.extend(element_report)
             owned += element_report.produced
-            owned += self._write_assets(element)
+            owned += self._write_assets(element, guard, report)
             if hasattr(element, "data_files"):
                 for rel, data in element.data_files(self.project.mod_id, self.project.mc_version).items():
                     text = data if isinstance(data, str) else json.dumps(data, indent=2) + "\n"
-                    owned.append(_copy_if_changed(text.encode("utf-8"), self.root / "src/main/resources" / rel))
+                    target = self.root / "src/main/resources" / rel
+                    if target.exists() and not guard(target, False):
+                        report.kept.append(target)
+                        continue
+                    owned.append(_copy_if_changed(text.encode("utf-8"), target))
         from modstudio.core import translations
 
-        lang_dir = self.root / "src/main/resources/assets" / self.project.mod_id / "lang"
-        owned += translations.write_lang_files(self.project, store, lang_dir)
-        report.removed += self._remove_stale(owned)
+        owned += translations.write_lang_files(self.project, store, lang_dir, elements)
+        report.removed += self._remove_stale(owned, manifest, report)
         return report
 
-    def _write_assets(self, element: Element) -> list[Path]:
+    def _lang_en_us(self, context: dict, elements: list[Element], lang_dir: Path) -> dict[str, str]:
+        """en_us names: the studio's, plus hand-written ones (elements/lang/en_us.json, which win).
+
+        Names someone typed into the generated lang files by hand are first moved to elements/lang/.
+        """
+        from modstudio.core import code_content, translations
+
+        mod_id = self.project.mod_id
+        studio = {f"modmenu.nameTranslation.{mod_id}": self.project.name}
+        if context["mod_tab_elements"]:
+            studio[f"itemGroup.{mod_id}"] = self.project.name
+        for kind, key in (("block", "block"), ("item", "item"), ("sound", "subtitles"), ("biome", "biome")):
+            for element in sorted((e for e in elements if e.type == kind), key=lambda e: e.name):
+                studio[f"{key}.{mod_id}.{element.name}"] = element.display_name
+        # Same order as before: blocks, items, sounds, biomes (the template's order).
+        keys_now = {"en_us": set(studio)}
+        for code, values in translations.studio_lang_values(self.project, self.element_store, elements).items():
+            keys_now[code] = set(values)
+        code_content.rescue_hand_lang(self.root, lang_dir, self.elements_dir, keys_now)
+        code_content.record_lang_keys(self.root, keys_now)
+        return code_content.merge_lang(studio, code_content.read_overlay(self.elements_dir, "en_us"))
+
+    def _write_assets(self, element: Element, guard=None, report: RenderReport | None = None) -> list[Path]:
         """Copy the element's texture(s) or sound into src/main/resources. Returns the files."""
+        def copy(data: bytes, destination: Path) -> list[Path]:
+            if guard is not None and destination.exists() and not guard(destination, False):
+                if report is not None:
+                    report.kept.append(destination)
+                return []
+            return [_copy_if_changed(data, destination)]
+
         store = self.element_store
         assets = self.root / "src/main/resources/assets" / self.project.mod_id
         if element.type == "sound":
             source = store.sound_for(element.name)
-            return [_copy_if_changed(source.read_bytes(), assets / "sounds" / f"{element.name}.ogg")] \
-                if source.exists() else []
+            return copy(source.read_bytes(), assets / "sounds" / f"{element.name}.ogg") if source.exists() else []
         if element.type == "structure":
             source = store.structure_for(element.name)
             target = self.root / "src/main/resources" / element.nbt_path(self.project.mod_id, self.project.mc_version)
-            return [_copy_if_changed(source.read_bytes(), target)] if source.exists() else []
+            return copy(source.read_bytes(), target) if source.exists() else []
         if element.type not in ("item", "block"):
             return []
         folder = assets / "textures" / ("block" if element.type == "block" else "item")
         source = store.texture_for(element.name)
         data = source.read_bytes() if source.exists() else default_texture(element)
-        written = [_copy_if_changed(data, folder / f"{element.name}.png")]
+        written = copy(data, folder / f"{element.name}.png")
         if element.custom_model:
             for extra in store.extra_textures(element.name):
-                written.append(_copy_if_changed(extra.read_bytes(), folder / extra.name))
+                written += copy(extra.read_bytes(), folder / extra.name)
         return written
 
-    def _remove_stale(self, owned: list[Path]) -> list[Path]:
-        manifest = self.root / GENERATED_MANIFEST
-        now = sorted({p.relative_to(self.root).as_posix() for p in owned})
-        before = []
-        if manifest.exists():
-            try:
-                before = json.loads(manifest.read_text(encoding="utf-8"))
-            except ValueError:
-                before = []
+    def _remove_stale(self, owned: list[Path], manifest: "Manifest | None" = None,
+                      report: RenderReport | None = None) -> list[Path]:
+        """Remove files the studio wrote last time and not now, unless they were changed by hand since."""
+        manifest = manifest or Manifest(self.root)
+        now = {manifest.rel(p) for p in owned}
         removed = []
-        for rel in set(before) - set(now):
+        for rel in sorted(set(manifest.files) - now):
             path = self.root / rel
-            if path.is_file():
+            if not path.is_file():
+                continue
+            if manifest.is_studio_file(path):
                 path.unlink()
                 removed.append(path)
-        manifest.parent.mkdir(parents=True, exist_ok=True)
-        manifest.write_text(json.dumps(now, indent=1) + "\n", encoding="utf-8")
+            elif report is not None:
+                report.kept.append(path)
+        manifest.save(owned)
         return removed
 
     def provision_run_dirs(self, settings: Settings, accept_eula: bool) -> None:

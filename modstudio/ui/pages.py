@@ -29,6 +29,7 @@ KINDS = {
     "config": ("sliders", "Settings page", "Options players can switch in the game, saved to a config file."),
     "packet": ("packet", "Packet", "Advanced: send your own data between the game and the server."),
     "mixin": ("mixin", "Mixin", "Advanced: run your code inside Minecraft's own code."),
+    "block_entity": ("block", "Block entity", "Advanced: your own Java class that stores data in a placed block."),
     "mob": ("mob", "Mob", "Your own mob, built on a Minecraft one: name, strength, gear and drops."),
     "biome": ("leaf", "Biome", "A place with its own colours, weather and mobs, built on a Minecraft biome."),
     "dimension": ("portal", "Dimension", "A whole new world to travel to: floating islands, one huge cave..."),
@@ -44,7 +45,7 @@ FILTERS = [
     ("sounds", "Sounds", {"sound"}),
     ("world", "World & mobs", {"ore", "mob", "biome", "dimension", "structure"}),
     ("goals", "Loot & goals", {"loot", "advancement"}),
-    ("logic", "Behaviour", {"event", "screen", "config", "packet", "mixin"}),
+    ("logic", "Behaviour", {"event", "screen", "config", "packet", "mixin", "block_entity"}),
 ]
 LOADER_COLORS = {"fabric": "#dbb582", "neoforge": "#f48a3c", "forge": "#7c8ff5", "quilt": "#b57cf5"}
 
@@ -288,6 +289,8 @@ class ElementDelegate(QStyledItemDelegate):
         painter.setFont(font)
         painter.setPen(QColor(theme.mix(color, theme.TEXT, 0.2)))
         kind = KINDS.get(element.type, ("", element.type))[1]
+        if getattr(element, "is_code", False):
+            kind += " · made in code"
         painter.drawText(QRect(int(text_left), int(rect.top()) + 37, width, 18), Qt.AlignLeft | Qt.AlignVCenter,
                          kind)
         painter.restore()
@@ -438,7 +441,10 @@ class ContentPage(QWidget):
             item.setData(Qt.UserRole, element)
             item.setData(Qt.UserRole + 1, thumbs.get(element.name))
             tip = f"{KINDS.get(element.type, ('', element.type))[1]}: {element.name}"
-            if getattr(element, "full_id", None):
+            if getattr(element, "is_code", False):
+                tip = (f"{KINDS.get(element.type, ('', element.type))[1]}: {element.full_id}, made in your own code."
+                       "\nDouble-click to put it in a creative tab or open its files.")
+            elif getattr(element, "full_id", None):
                 tip = f"{KINDS.get(element.type, ('', element.type))[1]}: {element.full_id}"
             elif element.type in ("item", "block"):
                 tip += f"\nCreative tab: {CREATIVE_TABS.get(element.creative_tab, element.creative_tab)}"

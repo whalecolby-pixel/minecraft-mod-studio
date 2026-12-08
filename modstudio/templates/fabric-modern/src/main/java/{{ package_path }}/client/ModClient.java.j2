@@ -3,6 +3,10 @@ package {{ package }}.client;
 import net.fabricmc.api.ClientModInitializer;
 {% if packets %}
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+{% if not f.payloads %}
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.minecraft.network.FriendlyByteBuf;
+{% endif %}
 {% endif %}
 {% for p in packets %}
 import {{ package }}.{{ p.class_name }};
@@ -16,10 +20,20 @@ public class ModClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
 {% for p in packets if p.direction == "to_client" %}
+{% if f.payloads %}
         ClientPlayNetworking.registerGlobalReceiver({{ p.class_name }}.TYPE, (payload, context) -> {
             // <protected-region id="receive-{{ p.name }}">
             // </protected-region>
         });
+{% else %}
+        ClientPlayNetworking.registerGlobalReceiver({{ p.class_name }}.ID, (client, handler, buf, responseSender) -> {
+            {{ p.class_name }} payload = {{ p.class_name }}.read(buf);
+            client.execute(() -> {
+                // <protected-region id="receive-{{ p.name }}">
+                // </protected-region>
+            });
+        });
+{% endif %}
 {% endfor %}
         // <protected-region id="on-initialize-client">
         // </protected-region>
@@ -28,7 +42,13 @@ public class ModClient implements ClientModInitializer {
 
     /** Sends {{ p.display_name }} to the server. */
     public static void send({{ p.class_name }} payload) {
+{% if f.payloads %}
         ClientPlayNetworking.send(payload);
+{% else %}
+        FriendlyByteBuf buf = PacketByteBufs.create();
+        payload.write(buf);
+        ClientPlayNetworking.send({{ p.class_name }}.ID, buf);
+{% endif %}
     }
 {% endfor %}
 }

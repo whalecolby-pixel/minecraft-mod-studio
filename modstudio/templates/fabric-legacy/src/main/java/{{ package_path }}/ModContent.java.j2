@@ -1,4 +1,17 @@
 {% import "_macros/java.j2" as java %}
+{% macro ref(e) %}{{ ('codeItem("' ~ e.name ~ '")') if e.is_code else (e.name | upper) }}{% endmacro %}
+{% macro be_create(be) -%}
+{% set be_refs = be_blocks[be.name] %}
+{% set args = [] %}
+{% for b in be_refs %}{% set _ = args.append(b.field if b.field else 'codeBlock("' ~ b.name ~ '")') %}{% endfor %}
+{% if f.block_entity_builder %}
+Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("{{ be.registry_id }}"),
+                BlockEntityType.Builder.of({{ java_cls(be) }}::new, {{ args | join(", ") }}).build(null))
+{%- else %}
+Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("{{ be.registry_id }}"),
+                FabricBlockEntityTypeBuilder.<{{ java_cls(be) }}>create({{ java_cls(be) }}::new, {{ args | join(", ") }}).build())
+{%- endif %}
+{%- endmacro %}
 package {{ package }};
 
 import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
@@ -14,10 +27,15 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+{% if not f.block_entity_builder %}
+import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
+{% endif %}
 import java.util.function.Function;
 {{ item_imports(items) }}
 
@@ -34,12 +52,16 @@ public final class ModContent {
     }
 
 {% for b in blocks %}
-    public static final Block {{ b.name | upper }} = registerBlock("{{ b.name }}",
-            BlockBehaviour.Properties.of(){{ java.block_props(b) }});
+    public static final {{ java_cls(b) or "Block" }} {{ b.name | upper }} = registerBlock("{{ b.name }}",
+            ModContent::create_{{ b.name }}, BlockBehaviour.Properties.of(){{ java.block_props(b) }});
 {% endfor %}
 {% for i in items %}
-    public static final Item {{ i.name | upper }} = registerItem("{{ i.name }}",
-            p -> {{ item_new(i, "p") }}, new Item.Properties(){{ item_props(i) }});
+    public static final {{ java_cls(i) or "Item" }} {{ i.name | upper }} = registerItem("{{ i.name }}",
+            ModContent::create_{{ i.name }}, new Item.Properties(){{ item_props(i) }});
+{% endfor %}
+{% for be in block_entities %}
+    /** Set by registerBlockEntities(), which the main class calls after your own start-up code. */
+    public static BlockEntityType<{{ java_cls(be) }}> {{ be.name | upper }};
 {% endfor %}
 {% if mod_tab_elements %}
 
@@ -51,11 +73,15 @@ public final class ModContent {
     public static void initialize() {
 {% if mod_tab_elements %}
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, TAB_KEY, FabricItemGroup.builder()
-                .icon(() -> new ItemStack({{ mod_tab_elements[0].name | upper }}))
+                .icon(() -> new ItemStack({{ ref(mod_tab_elements[0]) }}))
                 .title(Component.translatable("itemGroup.{{ mod_id }}"))
                 .displayItems((parameters, output) -> {
 {% for e in mod_tab_elements %}
+{% if e.is_code %}
+                    if (codeItem("{{ e.name }}") != Items.AIR) output.accept(codeItem("{{ e.name }}"));
+{% else %}
                     output.accept({{ e.name | upper }});
+{% endif %}
 {% endfor %}
                 })
                 .build());
@@ -63,7 +89,11 @@ public final class ModContent {
 {% for tab, members in vanilla_tabs.items() %}
         ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.{{ tab | upper }}).register(entries -> {
 {% for e in members %}
+{% if e.is_code %}
+            if (codeItem("{{ e.name }}") != Items.AIR) entries.accept(codeItem("{{ e.name }}"));
+{% else %}
             entries.accept({{ e.name | upper }});
+{% endif %}
 {% endfor %}
         });
 {% endfor %}
@@ -71,19 +101,48 @@ public final class ModContent {
         // </protected-region>
     }
 
+    /**
+     * Registers the block entity types. The main class calls this after your own start-up code,
+     * so blocks you register in code are there by then.
+     */
+    public static void registerBlockEntities() {
+{% for be in block_entities %}
+        {{ be.name | upper }} = {{ be_create(be) }};
+{% endfor %}
+        // <protected-region id="block-entities">
+        // </protected-region>
+    }
+{% for b in blocks %}
+{{ java.factory(b, "block", java_cls(b), "new " ~ (java_cls(b) or "Block") ~ "(properties)") }}
+{% endfor %}
+{% for i in items %}
+{{ java.factory(i, "item", java_cls(i), ("new " ~ java_cls(i) ~ "(properties)") if java_cls(i) else item_new(i, "properties")) }}
+{% endfor %}
+
     private static {{ f.rl_class }} id(String name) {
         return {{ rl(main_class ~ ".MOD_ID", "name") }};
     }
+
+    /** An item registered by name, made in your own code (Items.AIR when there is none). */
+    static Item codeItem(String name) {
+        return {{ java.code_item("name", f, "id(name)") }};
+    }
+
+    /** A block registered by name, made in your own code. */
+    static Block codeBlock(String name) {
+        return BuiltInRegistries.BLOCK.{{ "getValue" if f.registry_get_value else "get" }}(id(name));
+    }
 {% if f.set_id %}
 
-    private static Item registerItem(String name, Function<Item.Properties, Item> factory, Item.Properties properties) {
+    private static <I extends Item> I registerItem(String name, Function<Item.Properties, I> factory, Item.Properties properties) {
         ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id(name));
         return Registry.register(BuiltInRegistries.ITEM, key, factory.apply(properties.setId(key)));
     }
 
-    private static Block registerBlock(String name, BlockBehaviour.Properties properties) {
+    private static <B extends Block> B registerBlock(String name, Function<BlockBehaviour.Properties, B> factory,
+            BlockBehaviour.Properties properties) {
         ResourceKey<Block> blockKey = ResourceKey.create(Registries.BLOCK, id(name));
-        Block block = Registry.register(BuiltInRegistries.BLOCK, blockKey, new Block(properties.setId(blockKey)));
+        B block = Registry.register(BuiltInRegistries.BLOCK, blockKey, factory.apply(properties.setId(blockKey)));
         ResourceKey<Item> itemKey = ResourceKey.create(Registries.ITEM, id(name));
         Registry.register(BuiltInRegistries.ITEM, itemKey,
                 new BlockItem(block, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix()));
@@ -91,12 +150,13 @@ public final class ModContent {
     }
 {% else %}
 
-    private static Item registerItem(String name, Function<Item.Properties, Item> factory, Item.Properties properties) {
+    private static <I extends Item> I registerItem(String name, Function<Item.Properties, I> factory, Item.Properties properties) {
         return Registry.register(BuiltInRegistries.ITEM, id(name), factory.apply(properties));
     }
 
-    private static Block registerBlock(String name, BlockBehaviour.Properties properties) {
-        Block block = Registry.register(BuiltInRegistries.BLOCK, id(name), new Block(properties));
+    private static <B extends Block> B registerBlock(String name, Function<BlockBehaviour.Properties, B> factory,
+            BlockBehaviour.Properties properties) {
+        B block = Registry.register(BuiltInRegistries.BLOCK, id(name), factory.apply(properties));
         Registry.register(BuiltInRegistries.ITEM, id(name), new BlockItem(block, new Item.Properties()));
         return block;
     }

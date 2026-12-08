@@ -5,3 +5,27 @@
 {% macro item_props(i) -%}
 .stacksTo({{ i.stack_size }}).rarity(Rarity.{{ i.rarity | upper }}){% if i.fire_resistant %}.fireResistant(){% endif %}
 {%- endmacro %}
+{#
+  create_<name>: the one place an item or block object is made. Set custom in the protected region
+  to make it from your own code instead; the studio still registers it under the element's name.
+#}
+{% macro factory(el, kind, cls, default_new) -%}
+{% set base = "Block" if kind == "block" else "Item" %}
+{% set t = cls or base %}
+{% set props = "BlockBehaviour.Properties" if kind == "block" else "Item.Properties" %}
+
+    /**
+     * Makes {{ el.name }}. To make it in your own code, set custom inside the region, for example
+     * custom = new {{ "MyBlock" if kind == "block" else "MyItem" }}(properties);
+     */
+    static {{ t }} create_{{ el.name }}({{ props }} properties) {
+        {{ t }} custom = null;
+        // <protected-region id="create-{{ el.name }}">
+        // </protected-region>
+        return custom != null ? custom : {{ default_new }};
+    }
+{%- endmacro %}
+{# A Java expression for an item looked up by registry name (items made in your own code). #}
+{% macro code_item(name, f, rl_expr) -%}
+BuiltInRegistries.ITEM.{{ "getValue" if f.registry_get_value else "get" }}({{ rl_expr }})
+{%- endmacro %}

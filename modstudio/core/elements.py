@@ -53,6 +53,28 @@ RECIPE_TYPES = {
 COOKING_TYPES = ("smelting", "blasting", "smoking", "campfire_cooking")
 # Item ids: "ruby" (this mod), "minecraft:diamond", or a tag such as "#minecraft:planks".
 ITEM_ID_RE = re.compile(r"^#?([a-z0-9_.-]+:)?[a-z0-9_./-]+$")
+# A Java class for an item or block made in your own code: "CableBlock" (in the mod's package),
+# ".core.CableBlock" (under the mod's package) or "com.example.mymod.core.CableBlock".
+JAVA_CLASS_RE = re.compile(r"^\.?[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$")
+
+
+def resolve_class(java_class: str, package: str) -> str:
+    """The fully qualified name of ``java_class`` (see JAVA_CLASS_RE), or "" for none."""
+    java_class = (java_class or "").strip()
+    if not java_class:
+        return ""
+    if java_class.startswith("."):
+        return package + java_class
+    if "." not in java_class:
+        return f"{package}.{java_class}"
+    return java_class
+
+
+def java_class_problems(java_class: str) -> list[str]:
+    if java_class and not JAVA_CLASS_RE.match(java_class.strip()):
+        return [f"Java class {java_class!r} must look like CableBlock, .core.CableBlock or "
+                "com.example.mymod.core.CableBlock."]
+    return []
 
 
 def full_id(item: str, mod_id: str) -> str:
@@ -80,6 +102,8 @@ class Element:
     kind_label = "Element"
     # Set by the workspace when elements/models/<name>.json exists (not saved in the element file).
     custom_model = False
+    # True only for things found in the mod's own code (see code_entries.py), never for elements.
+    is_code = False
 
     def validate(self) -> list[str]:
         problems = []
@@ -112,6 +136,8 @@ class ItemElement(Element):
     nutrition: int = 4
     saturation: float = 0.3
     always_edible: bool = False
+    # Your own Item subclass (made with new MyItem(properties)); see resolve_class.
+    java_class: str = ""
     type: str = "item"
 
     kind_label = "Item"
@@ -135,6 +161,9 @@ class ItemElement(Element):
                 problems.append("Attack damage must be between 0 and 100.")
             if not -4 <= float(self.attack_speed) <= 10:
                 problems.append("Attack speed must be between -4 and 10 (swords are -2.4).")
+        problems += java_class_problems(self.java_class)
+        if self.java_class and self.item_kind != "plain":
+            problems.append("An item with its own Java class must be the plain kind (your class decides the rest).")
         if self.item_kind == "food":
             if not 0 <= int(self.nutrition) <= 20:
                 problems.append("Food points must be between 0 and 20 (bread is 5).")
@@ -161,6 +190,8 @@ class BlockElement(Element):
     fortune: bool = False
     silk_touch: bool = True
     model_source: str = ""
+    # Your own Block subclass (made with new MyBlock(properties)); see resolve_class.
+    java_class: str = ""
     type: str = "block"
 
     kind_label = "Block"
@@ -184,6 +215,7 @@ class BlockElement(Element):
             problems.append("A block that needs a tool to drop must name the tool.")
         if not 0 <= int(self.light_level) <= 15:
             problems.append("Light level must be between 0 and 15.")
+        problems += java_class_problems(self.java_class)
         if self.drops not in DROPS:
             problems.append(f"Drops must be one of {', '.join(DROPS)}.")
         if self.drops == "item":
@@ -584,3 +616,4 @@ def default_texture(element: Element) -> bytes:
 import modstudio.core.config_element  # noqa: E402,F401
 import modstudio.core.mob_element  # noqa: E402,F401
 import modstudio.core.worldgen  # noqa: E402,F401
+import modstudio.core.code_content  # noqa: E402,F401
