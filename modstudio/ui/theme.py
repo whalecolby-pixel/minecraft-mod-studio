@@ -50,6 +50,7 @@ KIND_COLORS = {
     "biome": "#8fd14f",
     "dimension": "#a66bff",
     "structure": "#d9a066",
+    "block_entity": "#5fb3a8",
 }
 
 PALETTES = {

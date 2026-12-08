@@ -1,9 +1,12 @@
 {% import "_macros/java.j2" as java %}
+{% macro ref(e) %}{{ ('codeItem("' ~ e.name ~ '")') if e.is_code else (e.name | upper ~ ".get()") }}{% endmacro %}
 package {{ package }};
 
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
-{% if f.set_id and not unobfuscated %}
+import net.minecraft.resources.{{ f.rl_class }};
+{% if f.set_id %}
 import net.minecraft.resources.ResourceKey;
 {% endif %}
 import net.minecraft.world.item.BlockItem;
@@ -11,9 +14,11 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 {{ item_imports(items) }}
 import net.neoforged.bus.api.IEventBus;
@@ -36,40 +41,46 @@ public final class ModContent {
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems({{ main_class }}.MOD_ID);
     public static final DeferredRegister<CreativeModeTab> TABS =
             DeferredRegister.create(Registries.CREATIVE_MODE_TAB, {{ main_class }}.MOD_ID);
+    public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
+            DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, {{ main_class }}.MOD_ID);
 
     private ModContent() {
     }
 
 {% for b in blocks %}
-{% if unobfuscated %}
-    public static final DeferredBlock<Block> {{ b.name | upper }} = BLOCKS.registerSimpleBlock("{{ b.name }}",
-            p -> p{{ java.block_props(b) }});
-    public static final DeferredItem<BlockItem> {{ b.name | upper }}_ITEM = ITEMS.registerSimpleBlockItem("{{ b.name }}", {{ b.name | upper }});
-{% elif f.set_id %}
-    public static final DeferredBlock<Block> {{ b.name | upper }} = BLOCKS.register("{{ b.name }}",
-            registryName -> new Block(BlockBehaviour.Properties.of()
+{% set bt = java_cls(b) or "Block" %}
+{% if f.set_id %}
+    public static final DeferredBlock<{{ bt }}> {{ b.name | upper }} = BLOCKS.register("{{ b.name }}",
+            registryName -> create_{{ b.name }}(BlockBehaviour.Properties.of()
                     .setId(ResourceKey.create(Registries.BLOCK, registryName)){{ java.block_props(b) }}));
     public static final DeferredItem<BlockItem> {{ b.name | upper }}_ITEM = ITEMS.register("{{ b.name }}",
             registryName -> new BlockItem({{ b.name | upper }}.get(), new Item.Properties()
                     .setId(ResourceKey.create(Registries.ITEM, registryName)).useBlockDescriptionPrefix()));
 {% else %}
-    public static final DeferredBlock<Block> {{ b.name | upper }} = BLOCKS.register("{{ b.name }}",
-            () -> new Block(BlockBehaviour.Properties.of(){{ java.block_props(b) }}));
+    public static final DeferredBlock<{{ bt }}> {{ b.name | upper }} = BLOCKS.register("{{ b.name }}",
+            () -> create_{{ b.name }}(BlockBehaviour.Properties.of(){{ java.block_props(b) }}));
     public static final DeferredItem<BlockItem> {{ b.name | upper }}_ITEM = ITEMS.register("{{ b.name }}",
             () -> new BlockItem({{ b.name | upper }}.get(), new Item.Properties()));
 {% endif %}
 {% endfor %}
 {% for i in items %}
+{% set it = java_cls(i) or "Item" %}
 {% if unobfuscated %}
-    public static final DeferredItem<Item> {{ i.name | upper }} = ITEMS.registerItem("{{ i.name }}",
-            p -> {{ item_new(i, "p" ~ item_props(i)) }});
+    public static final DeferredItem<{{ it }}> {{ i.name | upper }} = ITEMS.registerItem("{{ i.name }}",
+            p -> create_{{ i.name }}(p{{ item_props(i) }}));
 {% elif f.set_id %}
-    public static final DeferredItem<Item> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
-            registryName -> {{ item_new(i, "new Item.Properties().setId(ResourceKey.create(Registries.ITEM, registryName))" ~ item_props(i)) }});
+    public static final DeferredItem<{{ it }}> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
+            registryName -> create_{{ i.name }}(new Item.Properties().setId(ResourceKey.create(Registries.ITEM, registryName)){{ item_props(i) }}));
 {% else %}
-    public static final DeferredItem<Item> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
-            () -> {{ item_new(i, "new Item.Properties()" ~ item_props(i)) }});
+    public static final DeferredItem<{{ it }}> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
+            () -> create_{{ i.name }}(new Item.Properties(){{ item_props(i) }}));
 {% endif %}
+{% endfor %}
+{% for be in block_entities %}
+{% set args = [] %}
+{% for b in be_blocks[be.name] %}{% set _ = args.append((b.field ~ ".get()") if b.field else 'codeBlock("' ~ b.name ~ '")') %}{% endfor %}
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<{{ java_cls(be) }}>> {{ be.name | upper }} =
+            BLOCK_ENTITIES.register("{{ be.registry_id }}", () -> {% if f.block_entity_builder %}BlockEntityType.Builder.of({{ java_cls(be) }}::new, {{ args | join(", ") }}).build(null){% else %}new BlockEntityType<>({{ java_cls(be) }}::new, {{ args | join(", ") }}){% endif %});
 {% endfor %}
 {% if mod_tab_elements %}
 
@@ -77,10 +88,14 @@ public final class ModContent {
             () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.{{ mod_id }}"))
                     .withTabsBefore(CreativeModeTabs.SPAWN_EGGS)
-                    .icon(() -> new ItemStack({{ mod_tab_elements[0].name | upper }}.get()))
+                    .icon(() -> new ItemStack({{ ref(mod_tab_elements[0]) }}))
                     .displayItems((parameters, output) -> {
 {% for e in mod_tab_elements %}
+{% if e.is_code %}
+                        if (codeItem("{{ e.name }}") != Items.AIR) output.accept(codeItem("{{ e.name }}"));
+{% else %}
                         output.accept({{ e.name | upper }}.get());
+{% endif %}
 {% endfor %}
                     })
                     .build());
@@ -91,6 +106,7 @@ public final class ModContent {
         BLOCKS.register(modEventBus);
         ITEMS.register(modEventBus);
         TABS.register(modEventBus);
+        BLOCK_ENTITIES.register(modEventBus);
         modEventBus.addListener(ModContent::addToVanillaTabs);
         // <protected-region id="content-initialize">
         // </protected-region>
@@ -100,10 +116,31 @@ public final class ModContent {
 {% for tab, members in vanilla_tabs.items() %}
         if (event.getTabKey() == CreativeModeTabs.{{ tab | upper }}) {
 {% for e in members %}
+{% if e.is_code %}
+            if (codeItem("{{ e.name }}") != Items.AIR) event.accept(codeItem("{{ e.name }}"));
+{% else %}
             event.accept({{ e.name | upper }}.get());
+{% endif %}
 {% endfor %}
         }
 {% endfor %}
+    }
+
+{% for b in blocks %}
+{{ java.factory(b, "block", java_cls(b), "new " ~ (java_cls(b) or "Block") ~ "(properties)") }}
+{% endfor %}
+{% for i in items %}
+{{ java.factory(i, "item", java_cls(i), ("new " ~ java_cls(i) ~ "(properties)") if java_cls(i) else item_new(i, "properties")) }}
+{% endfor %}
+
+    /** An item registered by name, made in your own code (Items.AIR when there is none). */
+    static Item codeItem(String name) {
+        return {{ java.code_item("name", f, rl(main_class ~ ".MOD_ID", "name")) }};
+    }
+
+    /** A block registered by name, made in your own code. */
+    static Block codeBlock(String name) {
+        return BuiltInRegistries.BLOCK.{{ "getValue" if f.registry_get_value else "get" }}({{ rl(main_class ~ ".MOD_ID", "name") }});
     }
 
     // <protected-region id="content-members">

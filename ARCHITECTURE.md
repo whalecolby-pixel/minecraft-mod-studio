@@ -21,6 +21,7 @@ minecraft-mod-studio/
 │   │   ├── gradle_wrapper.py  Download/cache wrapper jar; write gradlew, gradlew.bat
 │   │   ├── elements.py        Item, block, recipe and sound elements; elements/ store; placeholder PNGs; ogg conversion
 │   │   ├── designers.py       Event graph, screen, packet, mixin and ore elements (event graphs compile to Java here)
+│   │   ├── code_content.py    Hand-written code: block entity elements, items/blocks made in code, hand-written lang names
 │   │   ├── bbmodel.py         Blockbench .bbmodel / Java model import into elements/models/
 │   │   ├── generator.py       Render template packs and their layers with Jinja2 (paths are templates too)
 │   │   ├── protected_regions.py Keep user code between region markers on regeneration
@@ -83,6 +84,7 @@ minecraft-mod-studio/
 | `description` | str | |
 | `loader_versions` | dict | per-project overrides of catalog values |
 | `schema` | int | file format version, currently 1 |
+| `code_tabs` | dict | items/blocks made in your own code → creative tab the studio adds them to (looked up by name) |
 
 ### `elements/`
 
@@ -102,14 +104,15 @@ mod), `minecraft:diamond`, or where allowed a tag `#minecraft:planks`.
 
 | type | keys |
 |---|---|
-| `item` | `stack_size` (1-99), `rarity` (`common`, `uncommon`, `rare`, `epic`), `fire_resistant`, `model_source` (watched Blockbench file) |
-| `block` | `hardness`, `resistance`, `sound` (`stone`, `wood`, `gravel`, `grass`, `metal`, `glass`, `wool`, `sand`, `amethyst`, `deepslate`), `tool` (`none`, `pickaxe`, `axe`, `shovel`, `hoe`), `tool_level` (`any`, `stone`, `iron`, `diamond`), `requires_tool`, `light_level` (0-15), `drops` (`self`, `item`, `nothing`), `drop_item`, `drop_min`, `drop_max`, `fortune`, `silk_touch`, `model_source` |
+| `item` | `stack_size` (1-99), `rarity` (`common`, `uncommon`, `rare`, `epic`), `fire_resistant`, `model_source` (watched Blockbench file), `java_class` (optional Item subclass: `Name`, `.sub.Name` under the mod package, or a full name) |
+| `block` | `hardness`, `resistance`, `sound` (`stone`, `wood`, `gravel`, `grass`, `metal`, `glass`, `wool`, `sand`, `amethyst`, `deepslate`), `tool` (`none`, `pickaxe`, `axe`, `shovel`, `hoe`), `tool_level` (`any`, `stone`, `iron`, `diamond`), `requires_tool`, `light_level` (0-15), `drops` (`self`, `item`, `nothing`), `drop_item`, `drop_min`, `drop_max`, `fortune`, `silk_touch`, `model_source`, `java_class` (optional Block subclass) |
+| `block_entity` | `java_class` (BlockEntity with a `(BlockPos, BlockState)` constructor), `blocks` (this mod's block names, made in the studio or in code), `registry_name` (id, default the name) |
 | `recipe` | `recipe_type` (`shaped`, `shapeless`, `smelting`, `blasting`, `smoking`, `campfire_cooking`, `stonecutting`), `pattern` (rows), `key` (letter → item), `ingredients`, `result`, `count`, `experience`, `cooking_time` |
 | `sound` | `display_name` is the subtitle; `volume`, `pitch`, `stream` |
 | `ore` | `block`, `deepslate_block`, `vein_size`, `veins_per_chunk`, `min_y`, `max_y`, `dimension` (`overworld`, `nether`, `end`) |
 | `event` | `trigger` (`block_broken`, `block_used`, `item_used`, `player_joined`, `entity_killed`), `target`, `nodes` (`[{id, kind, params, x, y}]`, one `trigger` node), `links` (`[[from, port, to]]`, port `next`/`yes`/`no`) |
 | `screen` | `title`, `width`, `height`, `pause_game`, `widgets` (`[{type: label/button/box, x, y, w, h, text, color, action: close/command/screen, value}]`) |
-| `packet` | `direction` (`to_server`, `to_client`), `fields` (`[{name, type: int/float/bool/string/blockpos}]`, 1-6) |
+| `packet` | `direction` (`to_server`, `to_client`), `fields` (`[{name, type: int/long/float/double/bool/string/blockpos/uuid/nbt/int_list/string_list/blockpos_list}]`, 1-6). 1.20.5+: payload records with a StreamCodec; Fabric before 1.20.5: records with write/read on a FriendlyByteBuf |
 | `mixin` | `target_class`, `method`, `returns`, `at` (`HEAD`, `RETURN`, `TAIL`), `cancellable`, `side` (`common`, `client`, `server`), `log_message` |
 
 Event node kinds and their params are in `designers.NODE_SPECS`. Conditions compile to
@@ -118,8 +121,26 @@ run through `ModEvents.run(player, pos, command)`, which executes them as the pl
 the event position with full permission and no chat output. `open_screen` runs on the
 client side of `block_used` / `item_used`.
 
-`.modstudio/generated.json` lists every file the last regeneration wrote (pack files and
-element files), so files of deleted elements, or of a previous loader, are removed.
+`.modstudio/generated.json` (`{"version": 2, "files": {path: sha1}}`) lists every file the last
+regeneration wrote (pack files and element files) with a hash of what it wrote, so files of deleted
+elements, or of a previous loader, are removed. A file that was written or changed by hand since is
+never removed, and an element's file that is not the studio's (or was edited by hand) is not
+overwritten either (reported as `kept`). The older list format counts every listed file as the studio's.
+
+Every item and block is made in one place, `ModContent.create_<name>(properties)`: its protected
+region `create-<name>` may set `custom = new MyBlock(...)` so code-defined classes take over the
+element's registry slot. Block entity types are registered after the main class's `on-initialize`
+region on Fabric (`ModContent.registerBlockEntities()`), through a DeferredRegister elsewhere.
+
+Language files: `en_us.json` is built in `workspace.py` from the elements, then
+`elements/lang/<language>.json` (names written by hand, which win) is merged in, for every language.
+Names someone typed into a generated lang file are moved to `elements/lang/` before it is rewritten
+(`.modstudio/lang_keys.json` remembers which keys the studio wrote).
+
+Items and blocks made in the mod's own code (found by `code_content.scan_code_entries` in its
+blockstates, item models and lang names) are listed read-only on the My Mod page and in the
+connector's `list_elements`. The window and the connector reload the project when its files change
+on disk.
 
 ### `mods/loadout.json`
 

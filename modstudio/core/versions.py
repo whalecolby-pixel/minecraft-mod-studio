@@ -109,6 +109,10 @@ def features(mc_version: str) -> dict:
         "item_defs": v >= (1, 21, 4),
         # 1.21.2: items and blocks must know their registry id (Properties.setId).
         "set_id": v >= (1, 21, 2),
+        # 1.21.2: Registry.get(id) became getValue(id) (get returns an Optional holder now).
+        "registry_get_value": v >= (1, 21, 2),
+        # Before 1.21.2 block entity types are made with BlockEntityType.Builder.of(..).build(null).
+        "block_entity_builder": v < (1, 21, 2),
         # 1.21.2: Item use callbacks return InteractionResult instead of InteractionResultHolder.
         "use_holder": v < (1, 21, 2),
         # 1.20.5: CustomPacketPayload + StreamCodec networking (the packet designer needs it).

@@ -26,6 +26,7 @@ public final class {{ main_class }} {
         ModContent.BLOCKS.register(modEventBus);
         ModContent.ITEMS.register(modEventBus);
         ModContent.TABS.register(modEventBus);
+        ModContent.BLOCK_ENTITIES.register(modEventBus);
         modEventBus.addListener(ModContent::addToVanillaTabs);
         ModEvents.register();
         // <protected-region id="on-initialize">

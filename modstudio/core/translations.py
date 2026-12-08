@@ -101,17 +101,36 @@ def save_studio(table: Table, store) -> None:
         _write(folder / f"{code}.json", {k: values[k] for k in sorted(values)})
 
 
-def write_lang_files(project, store, lang_dir: Path) -> list[Path]:
-    """Write the translated lang files into the mod (called when the studio rebuilds files)."""
+def studio_lang_values(project, store, elements=None) -> dict[str, dict[str, str]]:
+    """Translated names the studio writes into each non-English lang file (language -> key -> text)."""
     folder = studio_folder(store.dir)
     if not folder.is_dir():
-        return []
-    english = english_entries(project, store.load_all())
-    written = []
+        return {}
+    english = english_entries(project, store.load_all() if elements is None else elements)
+    result = {}
     for path in sorted(folder.glob("*.json")):
         values = {k: v for k, v in _read(path).items() if k in english and v.strip()}
         if values:
-            target = lang_dir / f"{path.stem}.json"
+            result[path.stem] = values
+    return result
+
+
+def write_lang_files(project, store, lang_dir: Path, elements=None) -> list[Path]:
+    """Write the translated lang files into the mod (called when the studio rebuilds files).
+
+    Names written by hand in elements/lang/<language>.json are merged in (and win).
+    """
+    from modstudio.core import code_content
+
+    values_by_code = studio_lang_values(project, store, elements)
+    for code in code_content.overlay_codes(store.dir):
+        if code != "en_us":
+            values_by_code.setdefault(code, {})
+    written = []
+    for code, values in sorted(values_by_code.items()):
+        values = code_content.merge_lang(values, code_content.read_overlay(store.dir, code))
+        if values:
+            target = lang_dir / f"{code}.json"
             text = json.dumps(values, indent=2, ensure_ascii=False) + "\n"
             if not target.exists() or target.read_text(encoding="utf-8") != text:
                 target.parent.mkdir(parents=True, exist_ok=True)

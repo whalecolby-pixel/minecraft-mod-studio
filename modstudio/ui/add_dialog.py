@@ -13,7 +13,7 @@ GROUPS = [
     ("The world", ("ore", "mob", "biome", "dimension", "structure")),
     ("Rewards and goals", ("loot", "advancement")),
     ("Behaviour", ("event", "screen", "config")),
-    ("Advanced (needs some Java)", ("packet", "mixin")),
+    ("Advanced (needs some Java)", ("packet", "mixin", "block_entity")),
 ]
 
 

@@ -216,6 +216,43 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
                                   target="minecraft:apple", parent="smoke_root", frame="goal"))
     store.save(AdvancementElement("hot", "", title="Hot", icon="minecraft:netherrack", trigger="enter_dimension",
                                   target="minecraft:the_nether", parent="smoke_root"))
+    # Hand-written classes: a block and an item made by your own class, a block entity on a studio block
+    # and on a block made in code, and an item made in code put into a creative tab by the studio.
+    from modstudio.core.code_content import BlockEntityElement
+
+    code_dir = target / "src/main/java/com/example/smoke/code"
+    code_dir.mkdir(parents=True, exist_ok=True)
+    deferred = loader in ("neoforge", "forge")
+    (code_dir / "SmokeBlock.java").write_text(
+        "package com.example.smoke.code;\n\nimport net.minecraft.world.level.block.Block;\n"
+        "import net.minecraft.world.level.block.state.BlockBehaviour;\n\n"
+        "public class SmokeBlock extends Block {\n"
+        "    public SmokeBlock(BlockBehaviour.Properties properties) {\n        super(properties);\n    }\n}\n")
+    (code_dir / "SmokeItem.java").write_text(
+        "package com.example.smoke.code;\n\nimport net.minecraft.world.item.Item;\n\n"
+        "public class SmokeItem extends Item {\n"
+        "    public SmokeItem(Item.Properties properties) {\n        super(properties);\n    }\n}\n")
+    store.save(BlockElement("smoke_block", "Smoke Block", java_class=".code.SmokeBlock", requires_tool=False,
+                            tool="none", creative_tab="building_blocks"))
+    store.save(ItemElement("smoke_item", "Smoke Item", java_class=".code.SmokeItem"))
+    if "block_entity" not in unsupported:
+        (code_dir / "SmokeBlockEntity.java").write_text(
+            "package com.example.smoke.code;\n\nimport com.example.smoke.ModContent;\n"
+            "import net.minecraft.core.BlockPos;\nimport net.minecraft.world.level.block.entity.BlockEntity;\n"
+            "import net.minecraft.world.level.block.state.BlockState;\n\n"
+            "public class SmokeBlockEntity extends BlockEntity {\n"
+            "    public SmokeBlockEntity(BlockPos pos, BlockState state) {\n"
+            f"        super(ModContent.SMOKE_ENTITY{'.get()' if deferred else ''}, pos, state);\n    }}\n}}\n")
+        store.save(BlockEntityElement("smoke_entity", "", java_class=".code.SmokeBlockEntity",
+                                      blocks=["smoke_block", "made_in_code_block"], registry_name="smoke_be"))
+    project.code_tabs = {"made_in_code_gem": "ingredients", "made_in_code_block": "mod"}
+    ws.save()
+    if "packet" not in unsupported:
+        store.save(PacketElement("snapshot", "", direction="to_client", fields=[
+            {"name": "data", "type": "nbt"}, {"name": "owner", "type": "uuid"}, {"name": "tick", "type": "long"},
+            {"name": "range", "type": "double"}, {"name": "ids", "type": "int_list"},
+            {"name": "spots", "type": "blockpos_list"}]))
+        store.save(PacketElement("console_line", "", fields=[{"name": "lines", "type": "string_list"}]))
     # One of each starter template, with words that do not clash with the elements above.
     from modstudio.core import starters
 
@@ -288,6 +325,9 @@ def main(target: Path, mc: str, loader: str, client: bool, install_java: bool = 
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_sword",' + count + '}}': "Summoned",
         'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:ruby_apple",' + count + '}}': "Summoned",
         "setblock 5 -50 0 smoke_mod:ruby_block": "Changed the block",
+        # Made by your own Java classes, registered by the studio.
+        "setblock 6 -50 0 smoke_mod:smoke_block": "Changed the block",
+        'summon minecraft:item 0 -45 0 {Item:{id:"smoke_mod:smoke_item",' + count + '}}': "Summoned",
         # The studio-made iron pickaxe is the right tool for a block that needs iron.
         "loot spawn 0 -45 0 mine 5 -50 0 smoke_mod:ruby_pickaxe": "Dropped 1",
         # Structures: one from a structure block file, one converted from WorldEdit.

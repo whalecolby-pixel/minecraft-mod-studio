@@ -1,16 +1,21 @@
 {% import "_macros/java.j2" as java %}
+{% macro ref(e) %}{{ ('codeItem("' ~ e.name ~ '")') if e.is_code else (e.name | upper ~ ".get()") }}{% endmacro %}
 package {{ package }};
 
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.{{ f.rl_class }};
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 {{ item_imports(items) }}
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
@@ -36,14 +41,14 @@ public final class ModContent {
     }
 
 {% for b in blocks %}
-    public static final RegistryObject<Block> {{ b.name | upper }} = BLOCKS.register("{{ b.name }}",
-            () -> new Block(BlockBehaviour.Properties.of().setId(BLOCKS.key("{{ b.name }}")){{ java.block_props(b) }}));
+    public static final RegistryObject<{{ java_cls(b) or "Block" }}> {{ b.name | upper }} = BLOCKS.register("{{ b.name }}",
+            () -> create_{{ b.name }}(BlockBehaviour.Properties.of().setId(BLOCKS.key("{{ b.name }}")){{ java.block_props(b) }}));
     public static final RegistryObject<Item> {{ b.name | upper }}_ITEM = ITEMS.register("{{ b.name }}",
             () -> new BlockItem({{ b.name | upper }}.get(), new Item.Properties().setId(ITEMS.key("{{ b.name }}")).useBlockDescriptionPrefix()));
 {% endfor %}
 {% for i in items %}
-    public static final RegistryObject<Item> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
-            () -> {{ item_new(i, "new Item.Properties().setId(ITEMS.key(\"" ~ i.name ~ "\"))" ~ item_props(i)) }});
+    public static final RegistryObject<{{ java_cls(i) or "Item" }}> {{ i.name | upper }} = ITEMS.register("{{ i.name }}",
+            () -> create_{{ i.name }}(new Item.Properties().setId(ITEMS.key("{{ i.name }}")){{ item_props(i) }}));
 {% endfor %}
 {% if mod_tab_elements %}
 
@@ -51,10 +56,14 @@ public final class ModContent {
             () -> CreativeModeTab.builder()
                     .title(Component.translatable("itemGroup.{{ mod_id }}"))
                     .withTabsBefore(CreativeModeTabs.SPAWN_EGGS)
-                    .icon(() -> new ItemStack({{ mod_tab_elements[0].name | upper }}.get()))
+                    .icon(() -> new ItemStack({{ ref(mod_tab_elements[0]) }}))
                     .displayItems((parameters, output) -> {
 {% for e in mod_tab_elements %}
+{% if e.is_code %}
+                        if (codeItem("{{ e.name }}") != Items.AIR) output.accept(codeItem("{{ e.name }}"));
+{% else %}
                         output.accept({{ e.name | upper }}.get());
+{% endif %}
 {% endfor %}
                     })
                     .build());
@@ -64,12 +73,33 @@ public final class ModContent {
 {% for tab, members in vanilla_tabs.items() %}
         if (event.getTabKey() == CreativeModeTabs.{{ tab | upper }}) {
 {% for e in members %}
+{% if e.is_code %}
+            if (codeItem("{{ e.name }}") != Items.AIR) event.accept(codeItem("{{ e.name }}"));
+{% else %}
             event.accept({{ e.name | upper }}.get());
+{% endif %}
 {% endfor %}
         }
 {% endfor %}
         // <protected-region id="content-initialize">
         // </protected-region>
+    }
+
+{% for b in blocks %}
+{{ java.factory(b, "block", java_cls(b), "new " ~ (java_cls(b) or "Block") ~ "(properties)") }}
+{% endfor %}
+{% for i in items %}
+{{ java.factory(i, "item", java_cls(i), ("new " ~ java_cls(i) ~ "(properties)") if java_cls(i) else item_new(i, "properties")) }}
+{% endfor %}
+
+    /** An item registered by name, made in your own code (Items.AIR when there is none). */
+    static Item codeItem(String name) {
+        return {{ java.code_item("name", f, rl(main_class ~ ".MOD_ID", "name")) }};
+    }
+
+    /** A block registered by name, made in your own code. */
+    static Block codeBlock(String name) {
+        return BuiltInRegistries.BLOCK.{{ "getValue" if f.registry_get_value else "get" }}({{ rl(main_class ~ ".MOD_ID", "name") }});
     }
 
     // <protected-region id="content-members">

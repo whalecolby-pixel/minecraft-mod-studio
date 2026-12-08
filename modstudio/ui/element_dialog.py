@@ -242,6 +242,21 @@ class ElementDialog(QDialog):
             self.drops.currentIndexChanged.connect(self._update_drops)
             self._update_drops()
 
+        # ---- your own Java class (optional)
+        self.java_class = QLineEdit(getattr(e, "java_class", ""))
+        self.java_class.setPlaceholderText(".core.CableBlock" if kind == "block" else ".core.NetworkWrenchItem")
+        code_box = QGroupBox("Your own code (optional)")
+        cform = QFormLayout(code_box)
+        cform.addRow("Java class", self.java_class)
+        code_note = QLabel("<small>Leave empty for a plain " + ("block" if kind == "block" else "item") + ". "
+                           "Name a class you wrote (in the mod's package: CableBlock; under it: .core.CableBlock; "
+                           "or the full name) whose constructor takes the Properties, and the studio makes and "
+                           "registers it for you. For other constructors, write <i>custom = new ...;</i> in the "
+                           "create-" + (e.name or "name") + " region of ModContent.java.</small>")
+        code_note.setWordWrap(True)
+        cform.addRow(code_note)
+        layout.addWidget(code_box)
+
         # ---- custom 3D model (Blockbench)
         self.model_source = e.model_source
         self.model_note = QLabel()
@@ -466,7 +481,8 @@ class ElementDialog(QDialog):
                                item_kind=self.item_kind.currentData(), tool_tier=self.tier.currentData(),
                                attack_damage=round(self.damage.value(), 2), attack_speed=round(self.speed.value(), 2),
                                nutrition=self.nutrition.value(), saturation=round(self.saturation.value(), 2),
-                               always_edible=self.always_edible.isChecked())
+                               always_edible=self.always_edible.isChecked(),
+                               java_class=self.java_class.text().strip())
         return BlockElement(**common, hardness=round(self.hardness.value(), 2),
                             resistance=round(self.resistance.value(), 2), sound=self.sound.currentText(),
                             tool=self.tool.currentText(), tool_level=self.tool_level.currentText(),
@@ -474,7 +490,7 @@ class ElementDialog(QDialog):
                             drops=self.drops.currentData(), drop_item=self.drop_item.text().strip(),
                             drop_min=self.drop_min.value(), drop_max=self.drop_max.value(),
                             fortune=self.fortune.isChecked(), silk_touch=self.silk_touch.isChecked(),
-                            model_source=self.model_source)
+                            model_source=self.model_source, java_class=self.java_class.text().strip())
 
     def _save(self) -> None:
         if self.model_file:

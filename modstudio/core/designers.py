@@ -353,12 +353,25 @@ class ScreenElement(Element):
 
 # ==================================================================== packets
 FIELD_TYPES = {
-    # type -> (Java type, StreamCodec)
-    "int": ("int", "ByteBufCodecs.VAR_INT"),
-    "float": ("float", "ByteBufCodecs.FLOAT"),
-    "bool": ("boolean", "ByteBufCodecs.BOOL"),
-    "string": ("String", "ByteBufCodecs.STRING_UTF8"),
-    "blockpos": ("BlockPos", "BlockPos.STREAM_CODEC"),
+    # type -> (Java type, StreamCodec (1.20.5+), FriendlyByteBuf write, FriendlyByteBuf read (before 1.20.5))
+    "int": ("int", "ByteBufCodecs.VAR_INT", "buf.writeVarInt({v})", "buf.readVarInt()"),
+    "long": ("long", "ByteBufCodecs.VAR_LONG", "buf.writeVarLong({v})", "buf.readVarLong()"),
+    "float": ("float", "ByteBufCodecs.FLOAT", "buf.writeFloat({v})", "buf.readFloat()"),
+    "double": ("double", "ByteBufCodecs.DOUBLE", "buf.writeDouble({v})", "buf.readDouble()"),
+    "bool": ("boolean", "ByteBufCodecs.BOOL", "buf.writeBoolean({v})", "buf.readBoolean()"),
+    "string": ("String", "ByteBufCodecs.STRING_UTF8", "buf.writeUtf({v})", "buf.readUtf()"),
+    "blockpos": ("BlockPos", "BlockPos.STREAM_CODEC", "buf.writeBlockPos({v})", "buf.readBlockPos()"),
+    "uuid": ("java.util.UUID", "net.minecraft.core.UUIDUtil.STREAM_CODEC", "buf.writeUUID({v})", "buf.readUUID()"),
+    # Any data: build a CompoundTag (lists of records, maps...) and read it back on the other side.
+    "nbt": ("net.minecraft.nbt.CompoundTag", "ByteBufCodecs.COMPOUND_TAG", "buf.writeNbt({v})", "buf.readNbt()"),
+    "int_list": ("java.util.List<Integer>", "ByteBufCodecs.VAR_INT.apply(ByteBufCodecs.list())",
+                 "buf.writeCollection({v}, FriendlyByteBuf::writeVarInt)", "buf.readList(FriendlyByteBuf::readVarInt)"),
+    "string_list": ("java.util.List<String>", "ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list())",
+                    "buf.writeCollection({v}, FriendlyByteBuf::writeUtf)",
+                    "buf.readList(FriendlyByteBuf::readUtf)"),
+    "blockpos_list": ("java.util.List<BlockPos>", "BlockPos.STREAM_CODEC.apply(ByteBufCodecs.list())",
+                      "buf.writeCollection({v}, FriendlyByteBuf::writeBlockPos)",
+                      "buf.readList(FriendlyByteBuf::readBlockPos)"),
 }
 DIRECTIONS = {"to_server": "Client to server", "to_client": "Server to client"}
 
@@ -401,8 +414,12 @@ class PacketElement(Element):
         return problems
 
     def java_fields(self) -> list[dict]:
-        return [{"name": f["name"], "java": FIELD_TYPES[f["type"]][0], "codec": FIELD_TYPES[f["type"]][1]}
-                for f in self.fields]
+        out = []
+        for f in self.fields:
+            java, codec, write, read = FIELD_TYPES[f["type"]]
+            out.append({"name": f["name"], "java": java, "codec": codec, "write": write.format(v=f["name"]),
+                        "read": read})
+        return out
 
 
 # ===================================================================== mixins

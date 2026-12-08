@@ -1,1 +1,1 @@
-{"layers": ["shared-modern"], "unsupported": ["packet", "mixin"]}
+{"layers": ["shared-modern"], "unsupported": ["packet", "mixin", "block_entity"]}

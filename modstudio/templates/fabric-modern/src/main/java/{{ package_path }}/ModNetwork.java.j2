@@ -2,7 +2,12 @@ package {{ package }};
 
 {% if packets %}
 import net.minecraft.server.level.ServerPlayer;
+{% if f.payloads %}
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+{% else %}
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.minecraft.network.FriendlyByteBuf;
+{% endif %}
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 {% endif %}
 
@@ -18,6 +23,17 @@ public final class ModNetwork {
     }
 
     public static void register() {
+{% if not f.payloads %}
+{% for p in packets if p.direction == "to_server" %}
+        ServerPlayNetworking.registerGlobalReceiver({{ p.class_name }}.ID, (server, player, handler, buf, responseSender) -> {
+            {{ p.class_name }} payload = {{ p.class_name }}.read(buf);
+            server.execute(() -> {
+                // <protected-region id="receive-{{ p.name }}">
+                // </protected-region>
+            });
+        });
+{% endfor %}
+{% else %}
 {% for p in packets %}
 {% if p.direction == "to_server" %}
         PayloadTypeRegistry.{{ "serverboundPlay" if unobfuscated else "playC2S" }}().register({{ p.class_name }}.TYPE, {{ p.class_name }}.STREAM_CODEC);
@@ -30,12 +46,19 @@ public final class ModNetwork {
         PayloadTypeRegistry.{{ "clientboundPlay" if unobfuscated else "playS2C" }}().register({{ p.class_name }}.TYPE, {{ p.class_name }}.STREAM_CODEC);
 {% endif %}
 {% endfor %}
+{% endif %}
     }
 {% for p in packets if p.direction == "to_client" %}
 
     /** Sends {{ p.display_name }} to one player. */
     public static void send(ServerPlayer player, {{ p.class_name }} payload) {
+{% if f.payloads %}
         ServerPlayNetworking.send(player, payload);
+{% else %}
+        FriendlyByteBuf buf = PacketByteBufs.create();
+        payload.write(buf);
+        ServerPlayNetworking.send(player, {{ p.class_name }}.ID, buf);
+{% endif %}
     }
 {% endfor %}
 
